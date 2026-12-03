@@ -1,0 +1,55 @@
+name: Publish VHOLUME Photo Camera v1.1.1
+on:
+  push:
+    branches: ['codex/impeccable-release-v1.1.1']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and verify Windows and Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/deps work/windows work/linux work/release
+          loader=VHOLUME-Photo-Camera-v1.1.0-Windows-Installer.zip
+          gh release download v1.1.0 --pattern "$loader" --dir work/deps
+          echo "a3606c86b82d4f6fb90f4f930c94e934f3e100c9ba47f62092249dad2d3b5c5c  work/deps/$loader" | sha256sum -c -
+          python installer/Build-Release.py --loader-bundle "work/deps/$loader" --output work/windows --version 1.1.1
+          python installer/linux/Build-Linux.py --loader-bundle "work/deps/$loader" --output work/linux --version 1.1.1
+          (cd work/windows && sha256sum -c SHA256SUMS.txt)
+          (cd work/linux && sha256sum -c SHA256SUMS.txt)
+          cp work/windows/VHOLUME-Photo-Camera.zip work/release/VHOLUME-Photo-Camera-v1.1.1-Windows-Manual.zip
+          cp work/windows/VHOLUME-Photo-Camera-Installer.zip work/release/VHOLUME-Photo-Camera-v1.1.1-Windows-Installer.zip
+          cp work/linux/VHOLUME-Photo-Camera-v1.1.1-Linux-Proton.zip work/release/
+          (cd work/release && sha256sum *.zip > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: work/release/*
+          if-no-files-found: error
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - name: Publish verified packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd packages && sha256sum -c SHA256SUMS.txt)
+          gh release create v1.1.1 packages/*.zip packages/SHA256SUMS.txt --target "$GITHUB_SHA" --draft --title 'VHOLUME Photo Camera v1.1.1' --notes 'Makes Open Viewfinder easier to find in Photo Studio and moves the Windows and Linux install links near the top of the README. Linux and Proton support remains experimental.'
+          gh release edit v1.1.1 --draft=false --latest
