@@ -4,6 +4,8 @@ A photography mod for VHOLUME with an optical viewfinder, dedicated controller c
 
 **v1.1** brings full-resolution PNG, HDR EXR and DNG photography, an eight-photo background RAW queue, exposure modes and Auto ISO, and matching features on Windows and Linux/Proton. [Download v1.1.0](https://github.com/technicallyalex/vholume-photo-camera/releases/tag/v1.1.0).
 
+[Windows installation](#downloads-and-installation) · [Linux / Proton installation (experimental)](LINUX.md#install)
+
 ![Conapt city overlook through the v1.1 optical viewfinder](examples/viewfinder-optical.png)
 
 ## Controls built for photography
