@@ -27,6 +27,7 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
     local quiet = color(.56,.62,.55)
     local gold = color(.94,.69,.38)
     local buttonColor, hoverColor = color(.092,.119,.097), color(.20,.22,.14)
+    local primaryColor, primaryHoverColor = color(.21,.15,.066), color(.30,.23,.11)
 
     local function add(kind,px,py,sx,sy,parent)
         local child = StaticConstructObject(ue.object("/Script/UMG."..kind),tree)
@@ -98,13 +99,15 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         return target
     end
     local function button(px,py,sx,sy,title,action,card,step,size,icon)
-        local background = block(px,py,sx,sy,buttonColor)
-        block(px,py,sx,unit,color(.16,.21,.17))
+        local primary = action == "finder"
+        local background = block(px,py,sx,sy,primary and primaryColor or buttonColor)
+        block(px,py,sx,unit,primary and gold or color(.16,.21,.17))
         local iconWidth = icon and 18*unit or 0
         local image = icon and glyph(icon,px+5*unit,py+(sy-12*unit)/2,12*unit)
         local text = label(px+iconWidth,py+(size and 1 or 4)*unit,sx-iconWidth-2*unit,sy,
             size or (icon and 9.2 or 10),title,ink,true)
         local target = hitBox(px,py,sx,sy,action,card,step,background)
+        target.primary = primary
         return text,image,target
     end
     local function stepper(px,py,sx,titleSize,action,card)
@@ -117,7 +120,9 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
     local hovered, focused, lastX, lastY, updateContext
     local function paint(target)
         if not target or not target.background then return end
-        target.background:SetBrushColor(target == hovered and hoverColor or buttonColor)
+        local idleColor = target.primary and primaryColor or buttonColor
+        local activeColor = target.primary and primaryHoverColor or hoverColor
+        target.background:SetBrushColor(target == hovered and activeColor or idleColor)
         ue.call(widgetPath.."SetVisibility",target.focusMark,target == focused and 3 or 2)
     end
     local function focus(target)
