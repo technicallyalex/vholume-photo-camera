@@ -1,5 +1,7 @@
 # VHOLUME Photo Camera
 
+<img src="art/branding/vholume-photo-camera-logo.webp" width="96" height="96" alt="VHOLUME Photo Camera viewfinder logo">
+
 A photography mod for VHOLUME with an optical viewfinder, dedicated controller controls, and modifier-plus-scrollwheel adjustments for the camera's core settings.
 
 **v1.1** brings full-resolution PNG, HDR EXR and DNG photography, an eight-photo background RAW queue, exposure modes and Auto ISO, and matching features on Windows and Linux/Proton. [Download v1.1.0](https://github.com/technicallyalex/vholume-photo-camera/releases/tag/v1.1.0).
