@@ -1,18 +1,14 @@
-# VHOLUME Photo Camera - Proton
+# VHOLUME Photo Camera v1.1.2 for Linux / Proton
 
-**1.1.2** / Private Proton validation only
+**Experimental.** This package runs the Windows Steam version of VHOLUME through Proton on x86-64 Linux. It includes UE4SS, the camera mod, a Linux launch wrapper and a native DNG converter.
 
-The supported Linux use case is the Windows Steam edition of VHOLUME running through **Proton with its default Vulkan-backed renderer**: DXVK for DirectX 11 or VKD3D-Proton for DirectX 12. Use a Vulkan-capable graphics driver supported by your chosen Proton version. WineD3D and standalone Wine are outside the support target. This package does not replace your graphics driver, Proton or its renderers, and does not force a graphics API.
-
-The camera shares the Windows capture implementation and Camera Settings controls: game-resolution photos, PNG, scene-linear EXR, lossless linear DNG, all seven output selections and the eight-photo background RAW queue. Photos fit the current viewport and selected framing. The camera never changes the game's resolution or display mode. Old size and capture-method preferences are ignored; the saved output format is retained.
-
-Python **3.9 or newer** is required. No root access, PowerShell or separately installed .NET runtime is required. This is a private validation candidate, not a new public release or a certified Steam Deck build. See its QA report for actual renderer, levels, format checks and remaining gaps.
+Use Python 3.9 or newer and a Vulkan-capable driver. Leave Proton’s default DXVK or VKD3D-Proton renderer enabled. The launch wrapper rejects WineD3D. No root access or separate .NET installation is required.
 
 ## Install
 
 1. Install VHOLUME in Steam and launch it once using Proton, then close it.
 2. Extract the Linux ZIP and run `python3 install-linux.py` in that folder. If detection is ambiguous, use `python3 install-linux.py --game-path "/path/to/steamapps/common/VHOLUME"`. `--dry-run` checks without writing game files; `--prefix` selects a custom Proton prefix.
-3. Copy the **complete launch option printed by the installer** into Steam > VHOLUME > Properties > General > Launch Options. It looks like:
+3. Copy the **complete launch option printed by the installer** into Steam > VHOLUME > Properties > General > Launch Options. The example below shows the format. Use the actual path printed by the installer.
 
    ```text
    python3 '/path/to/VHOLUME/VHOLUME/Binaries/Win64/ue4ss/Mods/VHOLUMEPhotoCamera/Proton/bridge.py' %command%
@@ -39,6 +35,8 @@ Capture settings, native sizing, output controls, rendering, exposure, focus, fi
 
 Scroll to focus; Shift + wheel gives fine focus, Ctrl + wheel aperture, Alt + wheel shutter and Ctrl + Alt + wheel ISO. Hold R / T / Y / U with the wheel for lens / film / aspect / exposure mode. Controller A / X / B / Y selects autofocus / AF-MF / DOF / Camera Settings. See GUIDE.md for the full layout.
 
-## Verification scope
+## Compatibility
 
-This package is for validation only. The previous Proton VM had intermittent startup and capture failures, including a startup failure without the mod. That result does not establish the cause of the capture failure. Live exports, scene completeness, clean shutdown and Steam Deck compatibility remain unverified on this revision. Keep the previous working package available for rollback.
+Automated Ubuntu checks cover installation, folder handling, conversion and camera controls. In-game photo exports and shutdown are unverified on Proton and Steam Deck for this version. Earlier virtual machine tests encountered startup and capture failures. Keep a backup of your previous mod and Steam launch options.
+
+[Previous experimental build](https://github.com/technicallyalex/vholume-photo-camera/releases/tag/v1.1.1)

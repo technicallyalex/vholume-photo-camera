@@ -1,4 +1,4 @@
-# VHOLUME Photo Camera v1.1.2 — Windows Patch Notes
+# VHOLUME Photo Camera v1.1.2 — Patch Notes
 
 The latest update to VHOLUME Photo Camera overhauls the mod’s menus. Players can now view and adjust all camera settings directly on the rear screen of a new handheld camera.
 
@@ -28,6 +28,13 @@ Changes since v1.1.1
 - Moved PNG and EXR encoding to background threads to reduce stutter during capture.
 - **Photos now use the current game resolution.** Removed custom resolution presets, including 6K and 8K, and the option to temporarily switch the game’s resolution for a shot.
 - Saved output format preferences carry over from v1.1.1. Previous resolution overrides no longer apply.
+
+## Linux / Proton (experimental)
+
+- Added a v1.1.2 package for the Windows Steam edition of VHOLUME running through Proton. It includes the same camera features as Windows, a native Linux DNG converter and support for Linux photo folders.
+- Launch VHOLUME once through Steam with Proton, then close it. Extract the Linux ZIP, run `python3 install-linux.py` from the extracted folder and paste the full launch option it prints into **Steam → VHOLUME → Properties → General → Launch Options**.
+- Requires x86-64 Linux, Python 3.9 or newer and Proton’s default Vulkan renderer. [Installation and rollback](https://github.com/technicallyalex/vholume-photo-camera/blob/main/LINUX.md)
+- In-game captures and shutdown on Proton remain unverified for v1.1.2. Steam Deck compatibility is unconfirmed.
 
 ## Known issues
 
