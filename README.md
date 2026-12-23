@@ -8,7 +8,7 @@ A photography mod for VHOLUME with an optical viewfinder, dedicated controller c
 
 [Windows v1.1.2 installer](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.2/VHOLUME-Photo-Camera-v1.1.2-Windows-Installer.zip) · [Linux / Proton v1.1.2 (experimental)](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.2/VHOLUME-Photo-Camera-v1.1.2-Linux-Proton.zip) · [Installation](#downloads-and-installation) · [Controls](GUIDE.md)
 
-![Conapt city overlook through the v1.1 optical viewfinder](examples/viewfinder-optical.png)
+![The handheld camera overlooking Conapt with the live eyepiece and rear display visible](examples/v1.1.2/handheld-camera.png)
 
 ## Controls built for photography
 
@@ -25,7 +25,7 @@ On keyboard, **5** toggles camera mode and **6** opens Camera Settings. **Right-
 
 Letter modifiers are editable in **Camera Settings > Keybinds > Wheel**. Camera input takes priority while the finder is raised; movement and mouse-look remain available, including Ctrl to slide. The game's pause menu remains accessible.
 
-![Viewfinder with dedicated controller shortcuts in v1.1](examples/controller-controls.png)
+![Conapt through the 24 mm viewfinder with framing guides, focus distance and exposure controls](examples/v1.1.2/viewfinder-24mm.png)
 
 ## Full-resolution photos and RAW editing
 
@@ -41,7 +41,7 @@ Save any combination of all three. DNG works with familiar RAW editing tools suc
 
 An **eight-photo background DNG queue** lets you keep shooting once each frame has rendered and exported. Each photo keeps its own settings. Lowering the finder, opening Camera Settings, stowing or pausing leaves captured photos saving. Interrupted queues recover next launch, and a failed conversion does not stop the remaining photos. Rendering and source export still take time.
 
-![The viewfinder with two captured photos waiting in the RAW queue](examples/viewfinder-queue.png)
+![Camera Settings on the rear display with DNG output selected and photo folder controls](examples/camera-settings-1.1.2.png)
 
 ## Exposure, optics and film
 
@@ -53,9 +53,7 @@ Choose **Game**, **Manual**, **Aperture Priority**, or **Shutter Priority**. Aut
 - Optional aim-sensitivity scaling for zoomed lenses; wide lenses do not speed up the base sensitivity.
 - Intentional camera motion during exposures of **1/15 second or slower** in the physical exposure modes.
 
-![Exposure modes and Auto ISO range controls](examples/exposure-settings.png)
-
-![The tiled Showers interior photographed with the 50 mm lens](examples/viewfinder-showers.png)
+<a href="examples/v1.1.2/lens.png"><img src="examples/v1.1.2/lens.png" width="49%" alt="Lens settings for the 50 mm lens"></a> <a href="examples/v1.1.2/exposure.png"><img src="examples/v1.1.2/exposure.png" width="49%" alt="Exposure settings on the rear display"></a>
 
 ## Optical viewfinder and Camera Settings
 
@@ -63,11 +61,11 @@ The shaded LCD places keybinds beside mode, shutter, aperture, ISO and lens. The
 
 Seven aspect ratios include **3:2, 4:3, 1:1, 16:9, 5:4, 21:9 and 65:24**, with portrait rotation. Sidebars stay beside the image even in wide formats.
 
-![Nightlife in 65:24 panoramic framing with fixed sidebars](examples/viewfinder-panoramic.png)
+<a href="examples/v1.1.2/portrait-camera.png"><img src="examples/v1.1.2/portrait-camera.png" width="49%" alt="The handheld camera rotated into portrait orientation"></a> <a href="examples/v1.1.2/portrait-viewfinder.png"><img src="examples/v1.1.2/portrait-viewfinder.png" width="49%" alt="The same view framed vertically in the 50 mm viewfinder"></a>
 
 Camera Settings groups Photos, Lens, Film, Frame, Exposure and Subjects into consistent panels with rotating low-poly icons. Choose or open the output folder, configure capture settings, change keybinds, and place subjects with five poses. **G** starts subject placement; Camera Settings also has a Place Subject button. Camera handling uses synthesized mechanical sounds.
 
-![Camera Settings on the rear screen](examples/camera-settings-1.1.2.png)
+![Camera Settings showing the Frame tab with aspect ratio, portrait, reticle and thirds grid controls](examples/v1.1.2/frame.png)
 
 ## Downloads and installation
 
