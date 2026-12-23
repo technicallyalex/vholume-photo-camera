@@ -4,6 +4,7 @@ from math import cos, sin, sqrt, tau
 from pathlib import Path
 import sys
 
+import numpy as np
 from PIL import Image, ImageDraw
 
 
@@ -210,6 +211,38 @@ def objects():
     return models
 
 
+def paint_face(pixels, depth, screen, normal, origin_depth, scale, color):
+    """Cover convex faces at sample centers and solve their plane for depth."""
+    nx, ny, nz = normal
+    if abs(ny) < 1e-12:
+        return
+    # Scanline intersections give one continuous span per convex polygon.
+    # Use half-open intervals so adjacent faces agree on shared edges.
+    xs, ys = zip(*screen)
+    x0, y0 = max(0, int(min(xs))), max(0, int(min(ys)))
+    x1, y1 = min(depth.shape[1], int(max(xs))+1), min(depth.shape[0], int(max(ys))+1)
+    if x1 <= x0 or y1 <= y0:
+        return
+    x = np.arange(x0, x1) + .5
+    y = np.arange(y0, y1) + .5
+    left, right = np.full_like(y, np.inf), np.full_like(y, -np.inf)
+    for (a, b), (c, d) in zip(screen, screen[1:] + screen[:1]):
+        if b == d:
+            continue
+        if b > d:
+            a, b, c, d = c, d, a, b
+        active = (y >= b) & (y < d)
+        crossing = a + (y - b) * ((c - a) / (d - b))
+        np.minimum(left, crossing, out=left, where=active)
+        np.maximum(right, crossing, out=right, where=active)
+    distance = origin_depth + (nz * (y[:,None] - ys[0]) - nx * (x - xs[0])) / (ny * scale)
+    region = depth[y0:y1, x0:x1]
+    # Earlier geometry wins coplanar ties, independent of roundoff and yaw.
+    visible = (x >= left[:,None]) & (x < right[:,None]) & (distance < region - 1e-9)
+    np.copyto(region, distance, where=visible)
+    pixels[y0:y1, x0:x1][visible] = color
+
+
 def raster(mesh, index):
     yaw = index * tau / (COLS * ROWS) + .24
     scale = TURN_TABLE_SCALE * ANTIALIAS
@@ -219,11 +252,12 @@ def raster(mesh, index):
     def transform(point):
         x, y, z = point
         x, y = cos(yaw) * x - sin(yaw) * y, sin(yaw) * x + cos(yaw) * y
-        # Y sorts from far to near. Pitch the camera down to show the tops.
+        # Smaller Y is closer. Pitch the camera down to show the tops.
         return x, .94 * y - .342 * z, .94 * z + .342 * y
 
     draw.ellipse(((W/2 - 30)*scale, 78*scale, (W/2 + 30)*scale, 88*scale), fill=(6, 9, 8, 145))
-    faces = []
+    pixels = np.array(image)
+    depth = np.full(pixels.shape[:2], np.inf)
     for verts, color in mesh:
         v = tuple(transform(p) for p in verts)
         a = [v[1][i]-v[0][i] for i in range(3)]
@@ -233,9 +267,8 @@ def raster(mesh, index):
         shade = .63 + .38 * max(0, (-.42*n[0] - .48*n[1] + .76*n[2]) / length)
         rgba = tuple(min(255, round(c*shade)) for c in color) + (255,)
         screen = [((W/2 + x*35)*scale, (46-z*35)*scale) for x, _, z in v]
-        faces.append((sum(p[1] for p in v)/len(v), screen, rgba))
-    for _, screen, color in sorted(faces, reverse=True):
-        draw.polygon(screen, fill=color)
+        paint_face(pixels, depth, screen, n, v[0][1], scale * 35, rgba)
+    image = Image.fromarray(pixels)
     return image.resize((W * TURN_TABLE_SCALE, H * TURN_TABLE_SCALE), Image.Resampling.LANCZOS)
 
 

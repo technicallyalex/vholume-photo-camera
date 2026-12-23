@@ -75,4 +75,5 @@ jobs:
             .work/controls.log
             .work/runtime.txt
             .work/dist/*.zip
+            !.work/dist/VHOLUME-Photo-Camera-v1.1.2-Linux-Proton.zip
             .work/dist/SHA256SUMS.txt

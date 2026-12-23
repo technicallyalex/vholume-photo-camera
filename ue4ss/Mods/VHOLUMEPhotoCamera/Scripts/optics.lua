@@ -13,14 +13,16 @@ return function(ue, system, pose, refresh, binds, exposure)
         {"r.DOF.Gather.PostfilterMethod", 1},
         {"r.DOF.Gather.EnableBokehSettings", 1},
         {"r.DOF.Gather.RingCount", 5},
-        {"r.DOF.Scatter.ForegroundCompositing", 1},
+        -- Additive foreground sprites can spill bright near surfaces across
+        -- occlusion edges. Keep foreground bokeh in the gather/recombine path.
+        {"r.DOF.Scatter.ForegroundCompositing", 0},
         {"r.DOF.Scatter.BackgroundCompositing", 2},
         {"r.DOF.Scatter.EnableBokehSettings", 1},
         {"r.DOF.Scatter.MaxSpriteRatio", 0.25},
         {"r.DOF.Recombine.Quality", 2},
         {"r.DOF.Recombine.EnableBokehSettings", 1},
         {"r.DOF.TemporalAAQuality", 1},
-        {"r.DOF.Kernel.MaxForegroundRadius", 0.025},
+        {"r.DOF.Kernel.MaxForegroundRadius", 0.0125},
         {"r.DOF.Kernel.MaxBackgroundRadius", 0.025},
     }
 
@@ -33,13 +35,148 @@ return function(ue, system, pose, refresh, binds, exposure)
         system():ExecuteConsoleCommand(pc, string.format("%s %.9g", name, number), pc)
     end
 
-    local function setQuality(active, strength)
+    local focusDistance = 240
+    local sensorWidth = 36
+    local carryFields = {
+        "DepthOfFieldFocalDistance",
+        "DepthOfFieldFstop",
+        "DepthOfFieldMinFstop",
+        "DepthOfFieldSensorWidth",
+        "DepthOfFieldDepthBlurRadius",
+    }
+
+    local function restoreRenderer(pc, settings)
+        if ue.valid(pc) then
+            for name, setting in pairs(settings) do
+                if math.abs(value(name, setting[2]) - setting[2]) < .000001 then
+                    set(pc, name, setting[1])
+                end
+            end
+        end
+    end
+
+    local function copyRendererSetting(pc, settings, name, target)
+        local previous = value(name, target)
+        if math.abs(previous-target) >= .000001 then
+            settings[name] = {previous, target}
+            set(pc, name, target)
+        end
+    end
+
+    local function unchanged(current, applied)
+        if type(current) == "number" and type(applied) == "number" then
+            return math.abs(current-applied) <= .000001 * math.max(1,math.abs(applied))
+        end
+        return current == applied
+    end
+
+    function optics.releaseCarry(active, replacementController)
+        local blur = active.carryBlur
+        if not blur then return end
+        active.carryBlur = nil
+        local ok, err = pcall(function()
+            if not ue.valid(blur.camera) then return end
+            local pp = blur.camera.PostProcessSettings
+            for field, previous in pairs(blur.before) do
+                local applied = blur.applied[field]
+                if applied ~= nil and unchanged(pp[field],applied) then pp[field] = previous end
+            end
+            if blur.raisedBlend and unchanged(blur.camera.PostProcessBlendWeight,1) then
+                blur.camera.PostProcessBlendWeight = blur.blend
+            end
+        end)
+        restoreRenderer(ue.valid(blur.pc) and blur.pc or replacementController,blur.renderer)
+        if not ok then error(err) end
+    end
+
+    local function carrySettings(camera, pc, blur)
+        assert(ue.valid(camera) and ue.valid(pc), "Carry focus camera is unavailable")
+        local pp = camera.PostProcessSettings
+        for _, field in ipairs(carryFields) do
+            blur.before[field] = pp[field]
+            local flag = "bOverride_" .. field
+            blur.before[flag] = pp[flag]
+        end
+        blur.blend = camera.PostProcessBlendWeight
+        if blur.blend <= 0 then
+            camera.PostProcessBlendWeight = 1
+            blur.raisedBlend = true
+        end
+        -- Keep the foreground gather maximum small. The far cap also controls
+        -- the blur of architecture during transit; neither applies to photos.
+        copyRendererSetting(pc,blur.renderer,"r.DepthOfFieldQuality",
+            math.max(2,value("r.DepthOfFieldQuality",2)))
+        copyRendererSetting(pc,blur.renderer,"r.DOF.Recombine.Quality",
+            math.max(1,value("r.DOF.Recombine.Quality",1)))
+        copyRendererSetting(pc,blur.renderer,"r.DOF.Scatter.ForegroundCompositing",0)
+        copyRendererSetting(pc,blur.renderer,"r.DOF.Kernel.MaxForegroundRadius",.0025)
+        copyRendererSetting(pc,blur.renderer,"r.DOF.Kernel.MaxBackgroundRadius",.0005)
+    end
+
+    local function writeCarryField(pp, blur, field, target)
+        pp[field] = target
+        blur.applied[field] = target
+    end
+
+    local function applyCarry(active, strength)
+        local camera = active.firstPerson
+        local blur = active.carryBlur
+        if not blur then
+            blur = {camera=camera, pc=active.pc, before={}, applied={}, renderer={}}
+            active.carryBlur = blur
+            carrySettings(camera,active.pc,blur)
+        end
+        local fov = math.min(150,math.max(25,camera.FieldOfView))
+        local focalLength = sensorWidth / (2 * math.tan(math.rad(fov * .5)))
+        -- Size the circle of confusion around the camera's 30 cm carry pose.
+        -- A 0.19% radius corresponds to 3.6 pixels at a 1920-pixel view.
+        local focalMM, carryMM = focusDistance * 10, 300
+        local radius = .0019 * strength
+        local fstop = focalLength^2 * (focalMM-carryMM)
+            / (2*sensorWidth*radius*carryMM*(focalMM-focalLength))
+        local pp = camera.PostProcessSettings
+        local values = {focusDistance, fstop, 1, sensorWidth, 0}
+        for index, field in ipairs(carryFields) do
+            writeCarryField(pp,blur,field,values[index])
+            writeCarryField(pp,blur,"bOverride_" .. field,true)
+        end
+        blur.strength = strength
+    end
+
+    function optics.tickCarry(active, capturing)
+        local body = active.viewmodel
+        local blur = active.carryBlur
+        if blur and (blur.camera ~= active.firstPerson or not ue.valid(blur.camera)) then
+            optics.releaseCarry(active)
+        end
+        if active.carryBlurFailed or active.raised or active.menuOpen or active.studio or active.stowAt
+                or capturing or not body or not body.visible or body.move or body.inspectMove
+                or body.inspecting or (body.inspectAmount or 0) > 0 or not body.bob then
+            optics.releaseCarry(active)
+            return
+        end
+        local speedFraction = math.min(1,(body.bob.travelSpeed or 0)/1550)
+        local strength = speedFraction * (2 - speedFraction)
+        if strength < .025 then
+            optics.releaseCarry(active)
+            return
+        end
+        if active.carryBlur and math.abs(strength-active.carryBlur.strength) < .01 then return end
+        local ok, err = pcall(applyCarry,active,strength)
+        if not ok then
+            optics.releaseCarry(active)
+            active.carryBlurFailed = true
+            return err
+        end
+    end
+
+    local function setQuality(active)
         active.dofSettings = active.dofSettings or {}
         for _, setting in ipairs(quality) do
             local name, target = setting[1], setting[2]
-            if name == "r.DOF.Kernel.MaxForegroundRadius" or name == "r.DOF.Kernel.MaxBackgroundRadius" then
-                target = math.min(.15,target*strength)
-            end
+            -- Boost changes the optical aperture, not the renderer's maximum
+            -- footprint. Expanding kernels to 15% of the screen amplifies
+            -- foreground halos and coarse recombination at depth boundaries.
             local current = value(name,target)
             local previous = active.dofSettings[name]
             if previous then
@@ -55,12 +192,8 @@ return function(ue, system, pose, refresh, binds, exposure)
     end
 
     function optics.release(active, pc)
-        if active.dofSettings and ue.valid(pc) then
-            for name, setting in pairs(active.dofSettings) do
-                local before, target = setting[1], setting[2]
-                if math.abs(value(name, target) - target) < 0.000001 then set(pc, name, before) end
-            end
-        end
+        optics.releaseCarry(active,pc)
+        if active.dofSettings then restoreRenderer(pc,active.dofSettings) end
         active.dofSettings = nil
     end
 
@@ -125,10 +258,11 @@ return function(ue, system, pose, refresh, binds, exposure)
         local pp = active.lens.PostProcessSettings
         -- Zero focus distance disables cinematic DOF on the photo camera.
         pp.bOverride_DepthOfFieldFocalDistance = true
-        pp.DepthOfFieldFocalDistance = optics.enabled and optics.distance or 0
+        -- Keep the close glove readable until the eyepiece reaches the eye.
+        pp.DepthOfFieldFocalDistance = optics.enabled and not active.liftingFinder and optics.distance or 0
         if optics.enabled then
             local strength = exposure.dofStrengths[exposure.dofBoost]
-            setQuality(active,strength)
+            setQuality(active)
             pp.bOverride_DepthOfFieldFstop = true
             pp.DepthOfFieldFstop = active.exposure.aperture/strength
             pp.bOverride_DepthOfFieldMinFstop = true
@@ -167,7 +301,7 @@ return function(ue, system, pose, refresh, binds, exposure)
         else
             optics.distance = optics.distance * math.exp(remaining * (1 - math.exp(-elapsed / 0.035)))
         end
-        if optics.enabled then
+        if optics.enabled and not active.liftingFinder then
             active.lens.PostProcessSettings.DepthOfFieldFocalDistance = optics.distance
         end
         refresh(active)

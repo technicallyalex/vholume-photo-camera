@@ -11,6 +11,7 @@ local optics
 local subjects
 local meter
 local motion
+local viewmodel
 local scriptPath = assert(debug.getinfo(1, "S").source:match("^@(.+[\\/])"))
 local buildFinder = dofile(scriptPath .. "finder.lua")
 local finderLayout = dofile(scriptPath .. "finder_layout.lua")
@@ -70,7 +71,6 @@ local function load(path)
 end
 
 local ue = { valid = valid, object = object, call = call, load = load }
-local captureResolution = dofile(scriptPath .. "capture_resolution.lua")(ue,log)
 local binds = dofile(scriptPath .. "bindings.lua")(ue, log, exposure)
 local cameraInput = dofile(scriptPath .. "camera_input.lua")(ue,binds)
 local pad = dofile(scriptPath .. "gamepad.lua")(ue, binds)
@@ -155,9 +155,13 @@ local function updateFocusLabels(active)
 end
 
 local function updateLabels(active, message)
+    local rect = active.rect
+    local focalLength = lenses[lensIndex]
+    active.previewFov = math.deg(2 * math.atan(rect.filmWidth / (2 * focalLength)))
+    active.previewAspect = rect.columns / rect.rows
     local ui = active.ui
     if not ui or not valid(ui.widget) then return end
-    local lens = string.format("%d mm",lenses[lensIndex])
+    local lens = string.format("%d mm",focalLength)
     if active.raised then ui.setLens(lens) else ui.lens:SetText(FText(lens)) end
     ui.setControlActive("walk", slow)
     if active.raised then
@@ -176,6 +180,12 @@ end
 
 local function present(active, effect, message, direction)
     local now = gameplay():GetRealTimeSeconds(active.pc)
+    if effect=="equip" or effect=="raise" or effect=="lower" or effect=="stow" then
+        active.presentationMotion = {effect=effect,time=now}
+        viewmodel.play(active,effect,now)
+        viewmodel.tick(active,now,pending~=nil and not (pending.readyToSave or pending.saved))
+        assert(not active.viewmodelFailed, "Camera presentation lost during view change")
+    end
     active.lastEffect = effect
     active.ui.playEffect(effect, now, direction)
     if message then active.ui.setNotice(message, now) end
@@ -250,16 +260,41 @@ local function tickLens(active, now)
 end
 
 local function removeOverlay(active)
-    if active.ui and valid(active.ui.widget) then
+    if active.carryUI and not active.raised then
+        active.carryUI.close()
+        active.carryUI=nil
+    end
+    if active.ui and active.ui.close then active.ui.close()
+    elseif active.ui and valid(active.ui.widget) then
         call("/Script/UMG.Widget:RemoveFromParent", active.ui.widget)
     end
     active.ui = nil
 end
 
 local function rebuildOverlay(active, rect, controlsOnly)
+    -- Keep the last LCD frame on the physical camera through the lift.
+    if active.raised and active.ui and active.ui.worldSurface then
+        active.carryUI,active.ui=active.ui,nil
+    end
     removeOverlay(active)
     active.rect = rect
-    active.ui = buildFinder(ue, active.pc, rect, active.raised, assetPath, binds, settings.reticle, active.controller, exposure.grid)
+    local surface
+    if not active.raised then
+        surface = assert(viewmodel.screenLayout(active,rect.columns<rect.rows), "Camera LCD is unavailable")
+    end
+    active.ui = buildFinder(ue, active.pc, rect, active.raised, assetPath, binds, settings.reticle, active.controller, exposure.grid,surface)
+    if surface and not active.studio then
+        assert(viewmodel.attachMenu(active,active.ui,rect,gameplay():GetRealTimeSeconds(active.pc)),
+            "Cannot bind the carry LCD")
+    end
+    local presentation = active.presentationMotion
+    if presentation then
+        local now = gameplay():GetRealTimeSeconds(active.pc)
+        if now-presentation.time < viewmodel.duration(presentation.effect) then
+            active.ui.playEffect(presentation.effect,presentation.time)
+            active.ui.tickEffects(now)
+        else active.presentationMotion=nil end
+    end
     if not controlsOnly then
         applyLens(active)
         applyExposure(active,true)
@@ -313,6 +348,7 @@ optics = dofile(scriptPath .. "optics.lua")(ue, system, cameraPose, updateFocusL
 subjects = dofile(scriptPath .. "subjects.lua")(ue, system, cameraPose, log)
 meter = dofile(scriptPath .. "meter.lua")(ue, cameraPose, log, exposure.sceneCalibrationEV)
 motion = dofile(scriptPath .. "motion.lua")(ue, cameraPose)
+viewmodel = dofile(scriptPath .. "viewmodel.lua")(ue, cameraPose, log)
 
 local function trackCamera(active)
     local location, rotation = cameraPose(active)
@@ -321,6 +357,7 @@ local function trackCamera(active)
 end
 
 local function hideLocalBody(active)
+    if active.hiddenMeshes then return end
     -- Component visibility stays local even when the level has a net driver.
     local meshes = call("/Script/Engine.Actor:K2_GetComponentsByClass", active.pawn, object("/Script/Engine.MeshComponent"))
     active.hiddenMeshes = {}
@@ -333,16 +370,24 @@ local function hideLocalBody(active)
     end
 end
 
-local function releaseView(active, controller, pawn)
-    cameraInput.disable()
-    restoreLookScales(active)
+local function restoreLocalBody(active)
     for _, mesh in ipairs(active.hiddenMeshes or {}) do
         if valid(mesh) then call("/Script/Engine.SceneComponent:SetHiddenInGame", mesh, false, false) end
     end
     active.hiddenMeshes = nil
+end
+
+local function releaseView(active, controller, pawn, blend)
+    active.liftingFinder=nil
+    if active.raised and valid(active.lens) then
+        active.lens.PostProcessSettings.DepthOfFieldFocalDistance=0
+    end
+    cameraInput.disable()
+    restoreLookScales(active)
+    restoreLocalBody(active)
     if active.raised and valid(controller) and valid(pawn)
             and address(active.pc) == address(controller) then
-        call("/Script/Engine.PlayerController:SetViewTargetWithBlend", controller, pawn, 0, 0, 0, false)
+        call("/Script/Engine.PlayerController:SetViewTargetWithBlend", controller, pawn, blend or 0, 1, 0, false)
     end
     active.raised = false
 end
@@ -399,8 +444,11 @@ local function buildOptions(active, rect)
         end
         active.studio.close()
     end
+    local surface = assert(viewmodel.screenLayout(active), "Camera Settings LCD is unavailable")
     active.studio = buildStudio(ue,active.pc,rect,assetPath,binds,studioCards,active.keyPage,active.raised,
-        active.exposurePage, exposure, active.outputPage, captureConfig)
+        active.exposurePage, exposure, active.outputPage, captureConfig,surface)
+    assert(viewmodel.attachStudio(active,active.studio,rect,gameplay():GetRealTimeSeconds(active.pc)),
+        "Cannot bind the Camera Settings LCD")
     active.studioKeyPage = active.keyPage
     if focused then active.studio.focus(focused.action,focused.step,focused.card) end
     active.studioRect = rect
@@ -409,8 +457,11 @@ local function buildOptions(active, rect)
     refreshStudio(active)
 end
 
-local function closeStudio(active)
+local function closeStudio(active, restoreControls)
     if not active.studio then return end
+    local surface=active.studio.worldSurface
+    local now=valid(active.pc) and gameplay():GetRealTimeSeconds(active.pc) or 0
+    viewmodel.closeStudio(active,now)
     active.studio.close()
     active.studio = nil
     active.studioRect = nil
@@ -420,11 +471,17 @@ local function closeStudio(active)
     active.keyPage, active.keyCapture, active.keyNotice, active.keyReset = nil,nil,nil,nil
     setStudioCursor(active,false)
     setStudioInput(active,false)
-    if active.ui and valid(active.ui.widget) then active.ui.visible(not active.menuOpen) end
-    if active.raised and not active.menuOpen then cameraInput.enable(active.pc) end
+    if restoreControls and surface and active.ui and valid(active.ui.widget) then
+        if active.raised and active.carryUI then
+            assert(viewmodel.attachMenu(active,active.carryUI,active.rect,now),"Cannot restore the camera LCD")
+        end
+        local effect=active.raised and "raise" or "lower"
+        active.presentationMotion={effect=effect,time=now}
+    end
 end
 
 local function showStudio(active)
+    optics.releaseCarry(active)
     cameraInput.disable()
     if active.placing then subjects.cancel(active); updateLabels(active) end
     active.studioCard = active.studioCard or 1
@@ -444,8 +501,9 @@ local function openPhotos(active)
 end
 
 local function releaseMotion(shot)
-    captureResolution.restore(shot)
+    if shot.renderReleased then return end
     local ok, err = pcall(motion.release,shot)
+    shot.renderReleased=true
     if not ok then log("Exposure cleanup: " .. tostring(err)) end
 end
 
@@ -489,6 +547,7 @@ local function stow(departing)
         function() restoreWalk(active) end,
         function() closeStudio(active) end,
         function() subjects.clear(active) end,
+        function() viewmodel.release(active) end,
         function() removeOverlay(active) end,
         function() audio.release(active) end,
         function()
@@ -501,15 +560,31 @@ local function stow(departing)
     end
 end
 
+local raiseOrLower
 local function requestStow()
     if not state or state.stowAt then return end
+    optics.releaseCarry(state)
     closeStudio(state)
     cameraInput.disable()
     restoreLookScales(state)
     subjects.cancel(state)
+    if state.raised then raiseOrLower() end
     updateLabels(state)
     present(state, "stow")
-    state.stowAt = gameplay():GetRealTimeSeconds(state.pc) + .23
+    local move=state.viewmodel and state.viewmodel.move
+    state.stowAt = gameplay():GetRealTimeSeconds(state.pc) + (move and move.duration or viewmodel.duration("stow"))
+end
+
+local function tickCameraBody(active,now,capturing)
+    viewmodel.tick(active,now,capturing)
+    assert(not active.viewmodelFailed, "Camera presentation lost during view change")
+    -- Start the photo optics while the translucent pane still covers the lens.
+    if active.liftingFinder and active.raised and (viewmodel.ready(active) or active.viewmodel.glassOnly) then
+        active.liftingFinder=nil
+        optics.apply(active)
+    end
+    local blurError = optics.tickCarry(active,capturing)
+    if blurError then log("Carry focus unavailable: " .. tostring(blurError)) end
 end
 
 local function equip(pc, pawn, controller, openStudio)
@@ -536,7 +611,7 @@ local function equip(pc, pawn, controller, openStudio)
         return
     end
     state = { pc = pc, pawn = pawn, firstPerson = firstPerson, movement = movement, raised = false,
-        menuOpen = false, stock = settings.stock, controller = controller }
+        menuOpen = false, stock = settings.stock, controller = controller, tickCameraBody = tickCameraBody }
     rebuildOverlay(state, gate(pc))
     updateWalk(state)
     present(state, "equip")
@@ -544,7 +619,7 @@ local function equip(pc, pawn, controller, openStudio)
     log("Equipped at " .. lenses[lensIndex] .. " mm.")
 end
 
-local function raiseOrLower()
+raiseOrLower=function()
     local active = state
     if not active or gameplay():IsGamePaused(active.pc) then return end
     if active.placing then
@@ -554,7 +629,7 @@ local function raiseOrLower()
     end
     local wasRaised = active.raised
     if wasRaised then
-        releaseView(active, active.pc, active.pawn)
+        releaseView(active, active.pc, active.pawn, .22)
         optics.release(active, active.pc)
         releaseFilm(active)
         meter.release(active)
@@ -562,19 +637,22 @@ local function raiseOrLower()
         active.subjectDistance, active.subjectCheck = nil, nil
         active.focusGoal = nil
     else
+        optics.releaseCarry(active)
         if not valid(active.camera) then
             local location, rotation = cameraPose(active)
             active.camera = active.pawn:GetWorld():SpawnActor(object("/Script/Engine.CameraActor"), location, rotation)
             assert(valid(active.camera), "Cannot spawn the photo camera")
+            call("/Script/Engine.Actor:SetOwner", active.camera, active.pawn)
             active.lens = component(active.camera, "CameraComponent")
             assert(valid(active.lens), "Photo camera is missing its lens component")
             call("/Script/Engine.CameraComponent:SetConstraintAspectRatio", active.lens, true)
         end
         active.raised = true
+        active.liftingFinder=true
         trackCamera(active)
         hideLocalBody(active)
-        call("/Script/Engine.PlayerController:SetViewTargetWithBlend", active.pc, active.camera, 0.10, 1, 0, false)
-        active.readyAt = gameplay():GetRealTimeSeconds(active.pc) + 0.23
+        call("/Script/Engine.PlayerController:SetViewTargetWithBlend", active.pc, active.camera, .24, 1, 0, false)
+        active.readyAt = gameplay():GetRealTimeSeconds(active.pc) + viewmodel.duration("raise")
     end
     rebuildOverlay(active, gate(active.pc, active.portrait))
     if active.raised then cameraInput.enable(active.pc) end
@@ -623,7 +701,9 @@ local function toggleFrame()
     state.portrait = not state.rect.portrait
     rebuildOverlay(state, gate(state.pc, state.portrait))
     if state.raised then
-        state.readyAt = math.max(state.readyAt, gameplay():GetRealTimeSeconds(state.pc) + .22)
+        local now=gameplay():GetRealTimeSeconds(state.pc)
+        if not state.studio then viewmodel.reframe(state,now) end
+        state.readyAt = math.max(state.readyAt, now + .22)
     end
     present(state,"frame",string.format("%s  /  %d:%d",
         state.rect.portrait and "PORTRAIT" or "LANDSCAPE",state.rect.columns,state.rect.rows))
@@ -704,8 +784,7 @@ end
 local function motionFailed(shot,reason)
     log("Photo capture: "..tostring(reason))
     if pending==shot then
-        abortMotion(shot.owner,tostring(reason):find("Game could not apply",1,true)
-            and "USE DEDICATED RENDER" or "PHOTO CAPTURE FAILED",true)
+        abortMotion(shot.owner,"PHOTO CAPTURE FAILED",true)
     else
         rawOutput.cancel(shot)
         if state and not pending then photoNotice(shot,"PHOTO SAVE FAILED",gameplay():GetRealTimeSeconds(state.pc)) end
@@ -741,25 +820,22 @@ local function publishShot(shot,now)
     end
     local metadata=io.open(shot.base..".json","wb")
     if metadata then
-        metadata:write(string.format('{"build":"1.1.0","width":%d,"height":%d,"focalLengthMm":%d,"iso":%d,"aperture":%.3f,"shutterSeconds":%.9f,"film":"%s","formats":"%s","hdr":"linear HDR, no film simulation or grain","method":"%s"}\n',
+        metadata:write(string.format('{"build":"1.1.2","width":%d,"height":%d,"focalLengthMm":%d,"iso":%d,"aperture":%.3f,"shutterSeconds":%.9f,"film":"%s","formats":"%s","hdr":"linear HDR, no film simulation or grain","method":"%s"}\n',
             shot.width,shot.height,shot.focalLength,shot.iso,shot.aperture,shot.shutterSeconds,
             shot.film,shot.formatName,shot.method))
         metadata:close()
     end
-    if not shot.renderReleased then releaseMotion(shot);shot.renderReleased=true end
+    releaseMotion(shot)
     log(string.format("Full-frame render %dx%d, %d samples, %s",shot.width,shot.height,shot.samples,shot.formatName))
-    if shot.owner and state==shot.owner and valid(shot.owner.ui.widget) then shot.owner.ui.playEffect("shutter",now) end
     shot.saved=true
-    if captureResolution.restored(shot) then finishShot(shot)
-    else photoNotice(shot,"RESTORING VIDEO SETTINGS",now) end
+    finishShot(shot)
 end
 
 local function tickMotion(shot,now)
     local active=shot.owner
     local ok,reason=pcall(function()
         if shot.saved then
-            assert(not shot.restoreFailed,"Game viewport restoration failed")
-            if captureResolution.restored(shot) then finishShot(shot) end
+            finishShot(shot)
             return
         end
         if shot.convertingDNG then
@@ -768,28 +844,17 @@ local function tickMotion(shot,now)
             if status=="done" then publishShot(shot,now) end
             return
         end
-        if shot.waitResolution then
-            local current=gate(active.pc,active.portrait)
-            if current.width~=shot.width or current.height~=shot.height then
-                assert(now-shot.requestedAt<5,"Game could not apply this resolution; use Dedicated render")
-                return
-            end
-            shot.waitResolution=nil
-            shot.startAt=now+.25
-            return
-        end
-        if not shot.actor then
-            if shot.startAt and now<shot.startAt then return end
+        if not shot.actor and not shot.exportStarted then
             motion.start(shot,shot.rect)
-            shot.warmUntil=now+.15;shot.warmFrames=0
+            shot.warmFrames=shot.duration>0 and 4 or 2
             return
         end
-        if shot.warmUntil then
+        if shot.warmFrames then
             motion.warmup(shot)
-            shot.warmFrames=shot.warmFrames+1
-            if shot.warmFrames<4 or now<shot.warmUntil then return end
-            shot.warmUntil=nil;shot.startedAt=now;shot.accumulated=0
-            return
+            shot.warmFrames=shot.warmFrames-1
+            if shot.warmFrames>0 then return end
+            shot.warmFrames=nil;shot.startedAt=now;shot.accumulated=0
+            if shot.duration>0 then return end
         end
         if not shot.readyToSave and shot.duration>0 then
             local done,remaining=motion.tick(shot,now)
@@ -799,24 +864,34 @@ local function tickMotion(shot,now)
             end
         end
         if not shot.readyToSave then
+            motion.resolve(shot)
             shot.readyToSave=true
+            active.ui.playEffect("shutter",now)
             active.ui.setNotice("SAVING "..shot.formatName,now)
             return
         end
-        shot.exportStarted=true
-        motion.save(shot)
-        -- Validate both temporary files before publishing either output.
-        if shot.png then
-            local w,h=imageFile.png(shot.partPath)
-            assert(w==shot.width and h==shot.height,"Invalid rendered PNG")
+        if not shot.exportStarted then
+            shot.exportStarted=os.time()
+            motion.save(shot)
+            return
         end
-        if shot.exr then
+        -- Files can be visible while the encoder is still writing. Require
+        -- a complete image before renaming it or starting a DNG conversion.
+        if shot.png and not shot.pngDone then
+            local w,h=imageFile.png(shot.partPath)
+            shot.pngDone=w==shot.width and h==shot.height
+        end
+        if shot.exr and not shot.exrDone then
             local w,h=imageFile.exr(shot.exrPartPath)
-            assert(w==shot.width and h==shot.height,"Invalid linear HDR EXR")
+            shot.exrDone=w==shot.width and h==shot.height
+        end
+        if (shot.png and not shot.pngDone) or (shot.exr and not shot.exrDone) then
+            assert(os.time()-shot.exportStarted<30,"Photo encoder did not produce a complete image")
+            return
         end
         if shot.dng then
             -- Return gameplay to its original video state before the external conversion.
-            releaseMotion(shot);shot.renderReleased=true
+            releaseMotion(shot)
             rawOutput.begin(shot);shot.convertingDNG=true
             if pending==shot then pending=nil end
             photoNotice(shot,"PHOTO QUEUED",now)
@@ -834,18 +909,19 @@ local function shutter()
         return
     end
     if not active or not active.raised or gameplay():IsGamePaused(active.pc) then return end
-    if pending or captureResolution.busy() then
-        updateLabels(active,captureResolution.busy() and "RESTORING VIDEO SETTINGS" or "CAPTURING PHOTO")
+    if pending then
+        updateLabels(active,"CAPTURING PHOTO")
         return
     end
     if captureConfig.outputs[captureConfig.format].dng and rawOutput.full() then
         updateLabels(active,"SAVE QUEUE FULL  8 PHOTOS");return
     end
     local now = gameplay():GetRealTimeSeconds(active.pc)
-    if now < active.readyAt then
+    if now < active.readyAt or not viewmodel.ready(active) then
         updateLabels(active,"CAMERA READYING")
         return
     end
+    optics.releaseCarry(active)
     local current = gate(active.pc, active.portrait)
     if current.width ~= active.rect.width or current.height ~= active.rect.height then
         rebuildOverlay(active, current)
@@ -874,15 +950,13 @@ local function shutter()
         keepEXR=output.exr==true,dng=output.dng==true,dngPath=base..".dng",dngPartPath=base..".part.dng",
         formatName=captureConfig.formats[captureConfig.format],exposureMode=exposure.mode,captured=os.date("%Y:%m:%d %H:%M:%S"),
         duration=exposure.mode~=1 and active.exposure.speed<=15 and 1/active.exposure.speed or 0,
-        requestedAt=now,focalLength=lenses[lensIndex],iso=active.exposure.iso,
+        focalLength=lenses[lensIndex],iso=active.exposure.iso,
         aperture=active.exposure.aperture,shutterSeconds=1/active.exposure.speed,
-        film=film.stocks[active.stock][1],method=captureConfig.methods[captureConfig.method]}
+        film=film.stocks[active.stock][1],method="Game resolution"}
     pending=shot
-    local ok,reason=pcall(captureResolution.begin,shot,captureConfig)
-    if not ok then motionFailed(shot,reason);return end
     audio.play(active,"shutter",now)
     active.ui.pulseControl("shoot",now)
-    active.ui.setNotice(shot.waitResolution and "SETTING PHOTO RESOLUTION" or "PREPARING PHOTO",now)
+    active.ui.setNotice("PREPARING PHOTO",now)
 
 end
 
@@ -952,8 +1026,9 @@ local function justPressed(input, pc)
 end
 
 local function closeOptions(active)
-    closeStudio(active)
+    closeStudio(active,true)
     rebuildOverlay(active,gate(active.pc,active.portrait))
+    if active.raised and not active.menuOpen then cameraInput.enable(active.pc) end
     for _, input in ipairs(cameraBindings) do justPressed(input,active.pc) end
     for _, input in ipairs(placementBindings) do justPressed(input,active.pc) end
 end
@@ -1116,7 +1191,9 @@ local function studioTick(active, now, tab)
         active.studio.focus()
         refreshStudio(active)
     end
-    local target = active.studio.pointer(not active.controller and mouse.X,not active.controller and mouse.Y,pressed.click)
+    local pointerX,pointerY=mouse.X,mouse.Y
+    if active.studio.mapPointer then pointerX,pointerY=active.studio.mapPointer(pointerX,pointerY) end
+    local target = active.studio.pointer(not active.controller and pointerX,not active.controller and pointerY,pressed.click)
     if active.controller and (pad.pressed.lb or pad.pressed.rb) then tab = pad.pressed.lb end
     if tab ~= nil then
         active.studio.tab(tab)
@@ -1397,7 +1474,6 @@ local function loadPhotoSettings(saved)
 end
 
 local function pollPhotoJobs(pc)
-    captureResolution.poll(pc)
     rawOutput.poll()
     local now=valid(pc) and gameplay():GetRealTimeSeconds(pc) or 0
     for _,shot in ipairs(rawOutput.shots()) do tickMotion(shot,now) end
@@ -1487,6 +1563,7 @@ local function tick()
                 return
             end
         end
+        if state then state.tickCameraBody(state,now,pending~=nil and not photoSaving(pending)) end
         if menuOpen then return end
         if state and state.stowAt then
             state.ui.tickEffects(now)
@@ -1622,8 +1699,18 @@ local function tick()
     end)
 end
 
--- Release Studio's input and widgets while the outgoing controller is still alive.
+-- Disk polling can continue across maps, but never touch a target from
+-- the departed world. Submit an already resolved frame before teardown.
 RegisterLoadMapPreHook(function()
+    local shot=pending
+    if shot and shot.readyToSave and not shot.renderReleased then
+        if not shot.exportStarted then
+            shot.exportStarted=os.time()
+            local ok,reason=pcall(motion.save,shot)
+            if not ok then motionFailed(shot,reason) end
+        end
+        releaseMotion(shot)
+    end
     if state then stow(true) end
 end)
 
@@ -1633,4 +1720,4 @@ else
     LoopInGameThreadWithDelay(1, tick)
 end
 
-log("Photo Camera 1.1.0 ready. Press 5 for camera mode or 6 for Studio.")
+log("Photo Camera 1.1.2 ready. Press 5 for camera mode or 6 for Camera Settings.")

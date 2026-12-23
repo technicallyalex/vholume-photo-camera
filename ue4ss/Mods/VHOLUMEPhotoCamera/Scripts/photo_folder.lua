@@ -117,6 +117,22 @@ return function(scriptPath)
     end
     function photos.prepare()
         if prepared == selected then return true end
+        -- Existing folders don't need a synchronous PowerShell startup.
+        -- Probe once per destination. The helper can create a missing folder.
+        local probe=selected..".vh-write-"..os.time().."-"..math.random(100000,999999)..".tmp"
+        local prior=io.open(probe,"rb")
+        if prior then prior:close() else
+            local file=io.open(probe,"ab")
+            if file then
+                local empty=file:seek("end")==0
+                local written=empty and file:write("0")
+                local closed=file:close()
+                if empty and os.remove(probe) and written and closed then
+                    prepared=selected
+                    return true
+                end
+            end
+        end
         local launch = command("Prepare")
         if not launch or not os.execute(launch) then return false end
         prepared = selected

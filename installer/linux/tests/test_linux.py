@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import subprocess
@@ -67,12 +68,20 @@ class Fixtures(unittest.TestCase):
 
 class InstallerTests(Fixtures):
     def test_shared_runtime_matches_current_windows_candidate(self):
+        prefix='ue4ss/Mods/VHOLUMEPhotoCamera/'
+        expected={prefix+'Scripts/'+name:(MOD/'Scripts'/name).read_bytes()
+                  for name in ('main.lua','studio_ui.lua','capture_settings.lua')}
+        main=expected[prefix+'Scripts/main.lua'].decode()
+        main=re.sub(r'Photo Camera \d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)? ready','Photo Camera '+installer.VERSION+' ready',main)
+        main=re.sub(r'"build":"\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?"','"build":"'+installer.VERSION+'"',main)
+        expected[prefix+'Scripts/main.lua']=main.encode()
         with zipfile.ZipFile(PACKAGE / installer.MOD_ARCHIVE) as archive:
             for path in MOD.rglob('*'):
                 if not path.is_file() or '__pycache__' in path.parts:continue
                 relative=path.relative_to(MOD).as_posix()
                 if relative in ('Scripts/photo_folder.lua','Scripts/platform.lua','Scripts/Photo-Folder.ps1','Tools/PhotoCameraDng.exe'):continue
-                self.assertEqual(path.read_bytes(),archive.read('ue4ss/Mods/VHOLUMEPhotoCamera/'+relative),relative)
+                self.assertEqual(expected.get(prefix+relative,path.read_bytes()),archive.read(prefix+relative),relative)
+            self.assertNotIn(prefix+'Scripts/capture_settings_shared.lua',archive.namelist())
             names=archive.namelist()
             self.assertFalse(any(n.endswith(('.exe','.ps1')) for n in names))
             binary=archive.read('ue4ss/Mods/VHOLUMEPhotoCamera/Proton/Native/PhotoCameraDng')
@@ -358,11 +367,24 @@ class BridgeTests(Fixtures):
         child = "import os,sys,json,pathlib;pathlib.Path(sys.argv[1]).write_text(json.dumps({'override':os.environ['WINEDLLOVERRIDES'],'args':sys.argv[2:]}));sys.exit(7)"
         fake_fcntl = types.SimpleNamespace(LOCK_EX=1, LOCK_NB=2, flock=lambda *args: None)
         locks = patch.dict(sys.modules, {'fcntl': fake_fcntl}) if sys.platform == 'win32' else contextlib.nullcontext()
-        with locks, patch.dict(os.environ, {'WINEDLLOVERRIDES': 'winmm=n,b'}):
-            self.assertEqual(bridge.launch([sys.executable, '-c', child, str(result), 'argument with spaces'], base), 7)
-        actual = json.loads(result.read_text())
-        self.assertEqual(actual, {'override': 'winmm=n,b;dwmapi=n,b', 'args': ['argument with spaces']})
+        with locks:
+            for renderer in ('0', ''):
+                with self.subTest(wined3d=renderer), patch.dict(os.environ, {'WINEDLLOVERRIDES': 'winmm=n,b', 'PROTON_USE_WINED3D': renderer}):
+                    warning = io.StringIO()
+                    with contextlib.redirect_stderr(warning):
+                        self.assertEqual(bridge.launch([sys.executable, '-c', child, str(result), 'argument with spaces'], base), 7)
+                    actual = json.loads(result.read_text())
+                    self.assertEqual(actual, {'override': 'winmm=n,b;dwmapi=n,b', 'args': ['argument with spaces']})
+                    self.assertNotIn('photo export is disabled', warning.getvalue())
         self.assertFalse((base / 'ipc/ready').exists())
+
+    def test_wined3d_rejected_before_starting_helpers_or_game(self):
+        base=self.root/'unsupported Proton'
+        with patch.dict(os.environ, {'PROTON_USE_WINED3D':'1'}), patch.object(bridge.subprocess,'Popen')as child:
+            with self.assertRaisesRegex(RuntimeError,'Proton.*DXVK'):
+                bridge.launch(['proton','run','VHOLUME-Win64-Shipping.exe'],base)
+            child.assert_not_called()
+        self.assertFalse(base.exists())
 
     def test_lua_folder_protocol(self):
         lua_name = 'C:/Program Files/Blackmagic Design/DaVinci Resolve/lua5.1.dll' if sys.platform == 'win32' else (os.environ.get('VHOLUME_QA_LUA_LIBRARY') or ctypes.util.find_library('lua5.4'))

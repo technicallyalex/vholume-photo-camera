@@ -149,6 +149,29 @@ class NativeParity(unittest.TestCase):
         child=next(iter(service.children.values()))[0];self.assertEqual(child.wait(timeout=30),0)
         self.assertEqual(self.result.read_text(),'OK\n32\n19');service.poll()
         self.assertFalse(service.children)
+    def test_bad_job_reports_error_and_next_job_still_runs(self):
+        winjob='C:/users/steamuser/AppData/Local/VHOLUME/Saved/'+self.job.name
+        self.fields['source']=encode('relative/source.part.exr')
+        self.fields['destination']=encode('Z:'+str(self.dest))
+        self.fields['result']=encode(winjob+'.result')
+        self.job.write_text(self.body())
+        ipc=self.root/'ipc';ipc.mkdir()
+        request=ipc/'dng-request-100-1-123456.txt';request.write_text(encode(winjob))
+        service=native.NativeDngService(ipc,{'prefix':str(self.prefix)},{},bridge.unix_path,bridge.prefix_path)
+        service.poll()
+        self.assertFalse(request.exists());self.assertFalse(service.children)
+        self.assertTrue(self.result.read_text().startswith('ERROR\nLinux helper:'))
+        self.fields['source']=encode('Z:'+str(self.source))
+        self.job=self.saved/'VHOLUMEPhotoCamera.dng-job-100-2-123456'
+        self.result=Path(str(self.job)+'.result')
+        winjob='C:/users/steamuser/AppData/Local/VHOLUME/Saved/'+self.job.name
+        self.fields['result']=encode(winjob+'.result');self.job.write_text(self.body())
+        request=ipc/'dng-request-100-2-123456.txt';request.write_text(encode(winjob))
+        service.poll();self.assertEqual(len(service.children),1)
+        child=next(iter(service.children.values()))[0];self.assertEqual(child.wait(timeout=30),0)
+        service.poll();service.close()
+        self.assertEqual(self.result.read_text(),'OK\n32\n19')
+
     def test_shared_lua_queue_native_worker_recovery_and_failure_isolation(self):
         self.job.unlink()
         library=ctypes.CDLL(os.environ.get('VHOLUME_QA_LUA_LIBRARY') or ctypes.util.find_library('lua5.4'))

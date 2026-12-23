@@ -36,7 +36,7 @@ class NativeDngService:
         self.children = {}
         self.stop = threading.Event()
 
-    def job(self, encoded):
+    def control_path(self, encoded):
         prefix = self.prefix_path(self.config, self.env)
         path = self.unix_path(decode(encoded), prefix)
         if not re.fullmatch(r'VHOLUMEPhotoCamera\.dng-job-\d+-\d+-\d+', path.name):
@@ -47,6 +47,13 @@ class NativeDngService:
             return None  # A queued request can outlive an already acknowledged/cancelled job.
         if path.is_symlink() or path.stat().st_size > 65536:
             raise ValueError('Invalid DNG job file')
+        return path
+
+    def job(self, encoded):
+        path = self.control_path(encoded)
+        if path is None:
+            return None
+        prefix = self.prefix_path(self.config, self.env)
         fields = {}
         for line in path.read_text(encoding='utf-8').splitlines():
             if '=' in line:
@@ -75,7 +82,14 @@ class NativeDngService:
         try:
             if request.stat().st_size > 45000:
                 raise ValueError('Oversized DNG request')
-            job = self.job(request.read_text(encoding='ascii'))
+            encoded = request.read_text(encoding='ascii')
+            path = self.control_path(encoded)
+            if path is None:
+                return
+            # Derive the reply from the validated control file, before parsing
+            # source/output fields. A bad queued job must fail, not wait forever.
+            result = Path(str(path) + '.result')
+            job = self.job(encoded)
             if job is None:
                 return
             path, result, data = job

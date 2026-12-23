@@ -1,0 +1,5 @@
+VH LCD Glyphs - rasterized at 256 px, weight 500 from Roboto Condensed.
+Copyright 2011 The Roboto Project Authors. SIL Open Font License 1.1; see OFL.txt.
+Source: https://github.com/google/fonts/tree/main/ofl/robotocondensed
+Font SHA256: dace262afcee68a5276f200d8026c57221735c0118ab5fda8c2c0d3dc409a8d0
+Atlas generator: tools/build-lcd-font.py in the source project.

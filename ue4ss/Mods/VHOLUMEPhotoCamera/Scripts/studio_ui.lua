@@ -1,9 +1,16 @@
 local directory = assert(debug.getinfo(1, "S").source:match("^@(.+[\\/])"))
 local buildControls = dofile(directory .. "controls.lua")
+local buildCanvas=dofile(directory..'lcd_canvas.lua')
 
-return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePage, exposure, outputPage, captureConfig)
+return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePage, exposure, outputPage, captureConfig, surface)
     local ui = {}
-    local w, h, dpi = rect.width, rect.height, rect.dpi
+    local construct=StaticConstructObject
+    if surface then
+        ui.renderer=buildCanvas(ue,pc,surface)
+        ue,construct=ui.renderer.ue,ui.renderer.construct
+    end
+    local size=surface or rect
+    local w, h, dpi = size.width, size.height, size.dpi
     local wide = w >= h
     local columns = wide and #cards or 3
     local rows = math.ceil(#cards / columns)
@@ -16,9 +23,10 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
     local cls = ue.load("/Game/UI/Widget_ConaptUnlockText.Widget_ConaptUnlockText_C")
     local lib = ue.object("/Script/UMG.Default__WidgetBlueprintLibrary")
     local widget = lib:Create(pc,cls,pc)
-    assert(ue.valid(widget),"Cannot open the Photo Studio")
+    assert(ue.valid(widget),"Cannot open the Camera Settings")
+    ui.widget,ui.worldSurface=widget,surface~=nil
     local tree = widget.WidgetTree
-    local root = StaticConstructObject(ue.object("/Script/UMG.CanvasPanel"),tree)
+    local root = construct(ue.object("/Script/UMG.CanvasPanel"),tree)
     tree.RootWidget = root
     local font = ue.load("/Engine/EngineFonts/Roboto.Roboto")
     local widgetPath = "/Script/UMG.Widget:"
@@ -28,10 +36,20 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
     local gold = color(.94,.69,.38)
     local buttonColor, hoverColor = color(.092,.119,.097), color(.20,.22,.14)
     local primaryColor, primaryHoverColor = color(.21,.15,.066), color(.30,.23,.11)
+    local selectedColor, disabledColor = color(.052,.079,.061), color(.012,.020,.016)
+    local rule = color(.16,.21,.17)
+    if surface then
+        -- The LCD material lifts midtones in-game. Keep control fills dark
+        -- enough for the cream labels and reserve gold for action or state.
+        buttonColor, hoverColor = color(.025,.043,.033), color(.047,.073,.055)
+        primaryColor, primaryHoverColor = color(.078,.055,.023), color(.105,.076,.033)
+        rule = color(.076,.108,.082)
+    end
 
+    local activeParent,displayCard
     local function add(kind,px,py,sx,sy,parent)
-        local child = StaticConstructObject(ue.object("/Script/UMG."..kind),tree)
-        local slot = ue.call("/Script/UMG.CanvasPanel:AddChildToCanvas",parent or root,child)
+        local child = construct(ue.object("/Script/UMG."..kind),tree)
+        local slot = ue.call("/Script/UMG.CanvasPanel:AddChildToCanvas",parent or activeParent or root,child)
         ue.call("/Script/UMG.CanvasPanelSlot:SetPosition",slot,{X=px/dpi,Y=py/dpi})
         ue.call("/Script/UMG.CanvasPanelSlot:SetSize",slot,{X=sx/dpi,Y=sy/dpi})
         return child
@@ -55,7 +73,7 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         if not ue.valid(textures[name]) then
             local rendering = ue.object("/Script/Engine.Default__KismetRenderingLibrary")
             textures[name] = rendering:ImportFileAsTexture2D(pc,assets..name..".png")
-            assert(ue.valid(textures[name]),"Missing Photo Studio art "..name)
+            assert(ue.valid(textures[name]),"Missing Camera Settings art "..name)
         end
         return textures[name]
     end
@@ -87,11 +105,20 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
     local function hitBox(px,py,sx,sy,action,card,step,background)
         local target = {
             x=px/dpi,y=py/dpi,w=sx/dpi,h=sy/dpi,
-            action=action,card=card,step=step,background=background,
+            action=action,card=card,step=step,background=background,displayCard=displayCard,
         }
         targets[#targets+1] = target
         if background then
-            target.focusMark = block(px+unit,py+3*unit,2*unit,sy-6*unit,gold)
+            if surface then
+                target.focusMark=add('CanvasPanel',px,py,sx,sy)
+                local weight=2
+                block(0,0,sx,weight,ink,target.focusMark)
+                block(0,sy-weight,sx,weight,ink,target.focusMark)
+                block(0,weight,weight,sy-2*weight,ink,target.focusMark)
+                block(sx-weight,weight,weight,sy-2*weight,ink,target.focusMark)
+            else
+                target.focusMark = block(px+unit,py+3*unit,2*unit,sy-6*unit,gold)
+            end
             ue.call(widgetPath.."SetVisibility",target.focusMark,2)
             buttons[#buttons+1] = target
             target.index = #buttons
@@ -101,11 +128,13 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
     local function button(px,py,sx,sy,title,action,card,step,size,icon)
         local primary = action == "finder"
         local background = block(px,py,sx,sy,primary and primaryColor or buttonColor)
-        block(px,py,sx,unit,primary and gold or color(.16,.21,.17))
+        block(px,py,sx,unit,primary and gold or rule)
         local iconWidth = icon and 18*unit or 0
         local image = icon and glyph(icon,px+5*unit,py+(sy-12*unit)/2,12*unit)
-        local text = label(px+iconWidth,py+(size and 1 or 4)*unit,sx-iconWidth-2*unit,sy,
-            size or (icon and 9.2 or 10),title,ink,true)
+        local textSize=size or (icon and 9.2 or 10)
+        local offset=surface and math.max(0,(sy-textSize*unit*1.12)/2) or (size and 1 or 4)*unit
+        local text = label(px+iconWidth,py+offset,sx-iconWidth-2*unit,sy-offset,
+            textSize,title,surface and primary and gold or ink,true)
         local target = hitBox(px,py,sx,sy,action,card,step,background)
         target.primary = primary
         return text,image,target
@@ -122,8 +151,9 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         if not target or not target.background then return end
         local idleColor = target.primary and primaryColor or buttonColor
         local activeColor = target.primary and primaryHoverColor or hoverColor
-        target.background:SetBrushColor(target == hovered and activeColor or idleColor)
-        ue.call(widgetPath.."SetVisibility",target.focusMark,target == focused and 3 or 2)
+        if target.selected then idleColor=selectedColor end
+        target.background:SetBrushColor(target.enabled==false and disabledColor or target == hovered and activeColor or idleColor)
+        ue.call(widgetPath.."SetVisibility",target.focusMark,target.enabled~=false and target == focused and 3 or 2)
     end
     local function focus(target)
         local previous = focused
@@ -134,7 +164,7 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
     end
     function ui.focus(action, step, card)
         for _, target in ipairs(buttons) do
-            if target.action == action and target.step == step and (not card or target.card == card) then
+            if target.enabled~=false and target.action == action and target.step == step and (not card or target.card == card) then
                 focus(target)
                 return
             end
@@ -142,8 +172,16 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         focus(nil)
     end
     function ui.tab(backward)
-        local index = focused and focused.index or (backward and 1 or 0)
-        focus(buttons[(index - 1 + (backward and -1 or 1)) % #buttons + 1])
+        local available,index={},nil
+        for _,target in ipairs(buttons) do
+            if target.enabled~=false then
+                available[#available+1]=target
+                if target==focused then index=#available end
+            end
+        end
+        if #available==0 then return end
+        index=index or (backward and 1 or 0)
+        focus(available[(index-1+(backward and -1 or 1))%#available+1])
     end
     function ui.focused() return focused end
 
@@ -152,7 +190,7 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         if px and py then
             for i = #targets, 1, -1 do
                 local item = targets[i]
-                if px>=item.x and px<item.x+item.w and py>=item.y and py<item.y+item.h then
+                if item.enabled~=false and px>=item.x and px<item.x+item.w and py>=item.y and py<item.y+item.h then
                     target = item
                     break
                 end
@@ -177,9 +215,14 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         end
         ue.call(widgetPath.."SetVisibility",widget,visible and 3 or 2)
     end
-    function ui.close() ue.call(widgetPath.."RemoveFromParent",widget) end
+    function ui.close()
+        if ui.releaseSurface then ui.releaseSurface() end
+        ui.releaseSurface,ui.mapPointer=nil,nil
+        if ui.renderer then ui.renderer.release() else ue.call(widgetPath.."RemoveFromParent",widget) end
+    end
     local function attach()
         ui.visible(true)
+        if surface then return ui end
         ue.call("/Script/UMG.UserWidget:AddToViewport",widget,90)
         ue.call("/Script/UMG.UserWidget:SetDesiredSizeInViewport",widget,{X=w/dpi,Y=h/dpi})
         ue.call("/Script/UMG.UserWidget:SetPositionInViewport",widget,{X=0,Y=0},false)
@@ -187,18 +230,21 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
     end
 
     block(0,0,w,h,color(.006,.011,.009,.67))
-    local queueStatus=label(w/2-200*unit,h-17*unit,400*unit,16*unit,9,"",gold)
+    local queueStatus=label(surface and 32 or w/2-200*unit,surface and h-26 or h-17*unit,
+        surface and w-64 or 400*unit,surface and 26 or 16*unit,surface and 18 or 9,"",gold)
     ue.call("/Script/UMG.TextLayoutWidget:SetJustification",queueStatus,1)
     function ui.setSaveStatus(value) queueStatus:SetText(FText(value)) end
     if keyPage then
         local group = binds.groups[keyPage]
+        if surface then unit=1.24 end
         local keyW,keyH = math.min(panelW,550*unit), (185 + (#group-1)*29)*unit
-        local left,top = (w-keyW)/2,(h-keyH)/2
-        local innerX,innerW = panelHeader(left,top,keyW,keyH,"PHOTO STUDIO / KEYBINDS","keybinds")
+        local panelWidth=surface and w-32 or keyW
+        local left,top = (w-panelWidth)/2,(h-keyH)/2
+        local innerX,innerW = panelHeader(left,top,panelWidth,keyH,"CAMERA SETTINGS / KEYBINDS","keybinds")
         local tabW = (innerW-(#binds.groups-1)*5*unit)/#binds.groups
         for i, group in ipairs(binds.groups) do
             local px = innerX+(i-1)*(tabW+5*unit)
-            button(px,top+41*unit,tabW,23*unit,group[1]:upper(),"bindPage",nil,i)
+            button(px,top+41*unit,tabW,23*unit,group[1]:upper(),"bindPage",nil,i,surface and 14 or nil)
             if i == keyPage then block(px,top+62*unit,tabW,2*unit,gold) end
         end
         local captions = {}
@@ -206,23 +252,29 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
             local id,title = group[i][1],group[i][2]
             local py = top+(72+(i-2)*29)*unit
             local background = block(innerX,py,innerW,25*unit,buttonColor)
-            label(innerX+8*unit,py+4*unit,innerW-153*unit,20*unit,11,title,ink)
-            block(innerX+innerW-138*unit,py+2*unit,134*unit,21*unit,color(.15,.18,.15))
-            local caption = label(innerX+innerW-138*unit,py+4*unit,134*unit,21*unit,10,binds.label(id),ink,true)
+            label(innerX+8*unit,py+4*unit,innerW-153*unit,20*unit,surface and 15 or 11,title,ink)
+            block(innerX+innerW-138*unit,py+2*unit,134*unit,21*unit,surface and selectedColor or color(.15,.18,.15))
+            local caption = label(innerX+innerW-138*unit,py+4*unit,134*unit,21*unit,surface and 14 or 10,binds.label(id),ink,true)
             captions[id] = caption
             hitBox(innerX,py,innerW,25*unit,"bindKey",nil,id,background)
         end
         local footerY = top+keyH-68*unit
-        local back = button(innerX,footerY,134*unit,24*unit,"BACK TO STUDIO","bindBack",nil,nil,nil,"back")
-        local reset = button(innerX+innerW-132*unit,footerY,132*unit,24*unit,"RESET DEFAULTS","bindReset")
-        local status = label(innerX,footerY-40*unit,innerW,32*unit,9,"",gold)
-        local keyboardHints=add("CanvasPanel",innerX,footerY+43*unit,innerW,16*unit)
-        ui.addControlRow(0,0,innerW,{
-            {"tab",0,"Focus",binds.tabHint()}, {"enter",0,"Activate","Enter"},
-            {"studio",0,"Back",binds.token("studio")},
-            {"finder",0,"Finder",binds.token("finder")},
-        },keyboardHints,true,.78)
-        local controllerHint=label(innerX,footerY+43*unit,innerW,16*unit,8,"",quiet)
+        local backW,resetW,footerH=surface and 182 or 134,surface and 182 or 132,surface and 28 or 24
+        local back = button(innerX,footerY,backW*unit,footerH*unit,"BACK TO SETTINGS","bindBack",nil,nil,surface and 14 or nil,"back")
+        local reset = button(innerX+innerW-resetW*unit,footerY,resetW*unit,footerH*unit,"RESET DEFAULTS","bindReset",nil,nil,surface and 14 or nil)
+        local status = label(innerX,footerY-38*unit,innerW,30*unit,surface and 14 or 9,"",gold)
+        local keyboardHints=add("CanvasPanel",innerX,footerY+43*unit,innerW,(surface and 21 or 16)*unit)
+        if surface then
+            label(0,0,innerW,21*unit,14,
+                binds.tabHint().." Focus     Enter Select     "..binds.token("studio").." Back",quiet,false,keyboardHints)
+        else
+            ui.addControlRow(0,0,innerW,{
+                {"tab",0,"Focus",binds.tabHint()}, {"enter",0,"Activate","Enter"},
+                {"studio",0,"Back",binds.token("studio")},
+                {"finder",0,"Finder",binds.token("finder")},
+            },keyboardHints,true,.78)
+        end
+        local controllerHint=label(innerX,footerY+43*unit,innerW,18*unit,surface and 12 or 8,"",quiet)
         function ui.keyStatus(capturing, message, resetting, controller)
             ue.call(widgetPath.."SetVisibility",keyboardHints,not controller and not capturing and 3 or 2)
             controllerHint:SetText(FText(capturing and "Select Cancel Rebind to stop capturing input."
@@ -230,7 +282,7 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
             for id, caption in pairs(captions) do
                 caption:SetText(FText(id == capturing and "PRESS INPUT" or binds.label(id)))
             end
-            back:SetText(FText(capturing and "CANCEL REBIND" or "BACK TO STUDIO"))
+            back:SetText(FText(capturing and "CANCEL REBIND" or "BACK TO SETTINGS"))
             reset:SetText(FText(resetting and "CONFIRM RESET" or "RESET DEFAULTS"))
             local prompt = "Select a binding to change it. Changes save automatically."
             if capturing == "fine" then
@@ -244,34 +296,68 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
     end
 
     if outputPage then
+        if surface then
+            unit=1
+            label(32,20,960,44,32,'PHOTO OUTPUT',ink)
+            block(32,69,w-64,2,gold)
+            label(32,88,960,30,21,'FILE FORMAT',gold)
+            local formatWidth=624
+            button(32,128,76,64,'‹','captureStep','format',-1,36)
+            button(32+formatWidth-76,128,76,64,'›','captureStep','format',1,36)
+            local format=label(120,138,formatWidth-176,50,34,'',ink,true)
+            label(32,235,960,30,21,'GAME RESOLUTION',gold)
+            local dimensions=label(32,276,960,52,36,'',ink)
+            local info=label(32,340,960,70,23,'',quiet);info:SetAutoWrapText(true)
+            local notice=label(32,431,960,36,20,'',gold)
+            block(32,481,w-64,2,quiet)
+            button(32,493,440,43,'BACK TO SETTINGS','outputBack',nil,nil,24)
+            button(496,493,488,43,'OPEN VIEWFINDER','finder',nil,nil,24)
+            function ui.notice(message)
+                notice:SetText(FText(message or ''))
+                notice:SetColorAndOpacity({SpecifiedColor=message~='' and gold or quiet,ColorUseRule=0})
+            end
+            function ui.update(_,_,_,_,_,_,controller)
+                format:SetText(FText(captureConfig.formats[captureConfig.format]))
+                local width,height=captureConfig.dimensions(rect)
+                dimensions:SetText(FText(string.format('%d x %d pixels   /   %d:%d',width,height,rect.columns,rect.rows)))
+                info:SetText(FText(captureConfig.help('format')))
+            end
+            function ui.moveOutputFocus(direction)
+                local controls={{'captureStep',-1,'format'},{'outputBack'},{'finder'}}
+                local index=1
+                for i,item in ipairs(controls) do if focused and focused.action==item[1] then index=i end end
+                local next=controls[(index-1+direction)%#controls+1]
+                ui.focus(next[1],next[2],next[3])
+            end
+            function ui.tick() end
+            return attach()
+        end
         local pw,ph=math.min(740*unit,w-30*unit),360*unit
         local left,top=(w-pw)/2,(h-ph)/2
-        local innerX,innerW=panelHeader(left,top,pw,ph,"PHOTO STUDIO / OUTPUT","photos")
+        local innerX,innerW=panelHeader(left,top,pw,ph,"CAMERA SETTINGS / OUTPUT","photos")
         label(innerX,top+47*unit,innerW,16*unit,9,"FILE AND IMAGE SIZE",gold)
-        local values,rows={},{}
-        for i,row in ipairs({{"format","FILE FORMAT"},{"resolution","RESOLUTION / LONG EDGE"},{"method","CAPTURE METHOD"}}) do
+        local values={}
+        for i,row in ipairs({{"format","FILE FORMAT"}}) do
             local py=top+(72+(i-1)*44)*unit
             local captionW=innerW*.40
             label(innerX,py+5*unit,captionW,18*unit,9,row[2],quiet)
             values[row[1]]=stepper(innerX+captionW,py,innerW-captionW,11,"captureStep",row[1])
-            rows[#rows+1]=row[1]
         end
-        local sizeText=label(innerX,top+209*unit,innerW,20*unit,12,"",ink)
-        local info=label(innerX,top+238*unit,innerW,28*unit,9,"",quiet)
+        label(innerX,top+126*unit,innerW,16*unit,9,"GAME RESOLUTION",gold)
+        local sizeText=label(innerX,top+151*unit,innerW,20*unit,12,"",ink)
+        local info=label(innerX,top+186*unit,innerW,28*unit,9,"",quiet)
+        label(innerX,top+232*unit,innerW,20*unit,9,"Photo framing fits the current game resolution.",quiet)
         updateContext=function()
-            local selected=hovered or focused
-            info:SetText(FText(captureConfig.help(selected and selected.card or "resolution")))
+            info:SetText(FText(captureConfig.help("format")))
         end
         local footerY=top+ph-68*unit
         local notice=label(innerX,footerY-22*unit,innerW,18*unit,9,"",gold)
-        button(innerX,footerY,134*unit,24*unit,"BACK TO STUDIO","outputBack",nil,nil,nil,"back")
+        button(innerX,footerY,134*unit,24*unit,"BACK TO SETTINGS","outputBack",nil,nil,nil,"back")
         button(innerX+innerW-134*unit,footerY,134*unit,24*unit,"OPEN VIEWFINDER","finder",nil,nil,nil,"finder")
         local hint=label(innerX,footerY+43*unit,innerW,16*unit,8,"",quiet)
         function ui.notice(message) notice:SetText(FText(message)) end
         function ui.update(_,_,_,_,_,_,controller)
             values.format:SetText(FText(captureConfig.formats[captureConfig.format]))
-            values.resolution:SetText(FText(captureConfig.resolutions[captureConfig.resolution]))
-            values.method:SetText(FText(captureConfig.methods[captureConfig.method]))
             local width,height=captureConfig.dimensions(rect)
             sizeText:SetText(FText(string.format("%d x %d pixels   /   %d:%d",width,height,rect.columns,rect.rows)))
             hint:SetText(FText(controller and "D-PAD   Navigate / adjust       A   Select       B   Back       LT   Finder"
@@ -279,56 +365,66 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
             updateContext()
         end
         function ui.moveOutputFocus(direction)
+            local controls={{"captureStep",-1,"format"},{"outputBack"},{"finder"}}
             local index=1
-            for i,key in ipairs(rows) do if focused and focused.card==key then index=i end end
-            ui.focus("captureStep",-1,rows[(index-1+direction)%#rows+1])
+            for i,item in ipairs(controls) do if focused and focused.action==item[1] then index=i end end
+            local next=controls[(index-1+direction)%#controls+1]
+            ui.focus(next[1],next[2],next[3])
         end
         function ui.tick() end
         return attach()
     end
 
     if exposurePage then
-        local pw, ph = (wide and 960 or 580)*unit, (wide and 340 or 490)*unit
+        if surface then unit=1 end
+        local pw, ph = (wide and 960 or 580)*unit, (surface and 520 or wide and 340 or 490)*unit
         local left, top = (w-pw)/2, (h-ph)/2
-        local innerX, innerW = panelHeader(left,top,pw,ph,"PHOTO STUDIO / EXPOSURE","exposure")
-        local modesY, isoY = top+49*unit, top+(wide and 49 or 220)*unit
+        local innerX, innerW = panelHeader(left,top,pw,ph,"CAMERA SETTINGS / EXPOSURE","exposure")
+        local modesY, isoY = top+(surface and 62 or 49)*unit, top+(surface and 62 or wide and 49 or 220)*unit
         local column = wide and (innerW-16*unit)/2 or innerW
         local isoX = wide and innerX+column+16*unit or innerX
-        label(innerX,modesY,column,18*unit,10,"EXPOSURE MODE",gold)
-        label(isoX,isoY,column,18*unit,10,"SENSITIVITY",gold)
+        label(innerX,modesY,column,26*unit,surface and 21 or 10,"EXPOSURE MODE",gold)
+        label(isoX,isoY,column,26*unit,surface and 21 or 10,"SENSITIVITY",gold)
         local rows, markers, values = {}, {}, {}
         local descriptions = {"Game controls brightness", "You set aperture and shutter",
             "You set aperture", "You set shutter speed"}
+        local startY,rowStep,rowH=surface and 36 or 21,surface and 60 or 34,surface and 50 or 29
         for i, mode in ipairs(exposure.modes) do
-            local py = modesY+(21+(i-1)*34)*unit
-            local _,_,target = button(innerX,py,column,29*unit,"","exposureMode",nil,i)
-            label(innerX+12*unit,py+6*unit,41*unit,18*unit,11,mode[1],gold)
-            label(innerX+57*unit,py+3*unit,column-62*unit,14*unit,10,mode[2],ink)
-            label(innerX+57*unit,py+15*unit,column-62*unit,12*unit,8,descriptions[i],quiet)
-            markers[i] = block(innerX+column-6*unit,py+5*unit,2*unit,19*unit,gold)
+            local py = modesY+(startY+(i-1)*rowStep)*unit
+            local _,_,target = button(innerX,py,column,rowH*unit,"","exposureMode",nil,i)
+            local modeSize = surface and (#mode[1]>1 and 16 or 21) or 11
+            label(innerX+12*unit,py+(surface and 12 or 6)*unit,41*unit,(surface and 28 or 18)*unit,modeSize,mode[1],gold)
+            label(innerX+57*unit,py+3*unit,column-62*unit,(surface and 27 or 14)*unit,surface and 21 or 10,mode[2],ink)
+            label(innerX+57*unit,py+(surface and 27 or 15)*unit,column-67*unit,(surface and 22 or 12)*unit,surface and 16 or 8,descriptions[i],quiet)
+            markers[i] = block(innerX+column-(surface and 19 or 6)*unit,py+(surface and 18 or 5)*unit,
+                (surface and 8 or 2)*unit,(surface and 8 or 19)*unit,gold)
             rows[#rows+1] = target
         end
         local names = {{"auto","Auto ISO"}, {"minISO","Minimum ISO"},
             {"maxISO","Maximum ISO"}, {"minShutter","Minimum shutter in A"}}
         for i, row in ipairs(names) do
             local id, title = row[1], row[2]
-            local py = isoY+(21+(i-1)*34)*unit
-            block(isoX,py,column,29*unit,buttonColor)
-            hitBox(isoX,py,column,29*unit,"exposureHelp",nil,id)
-            label(isoX+9*unit,py+7*unit,column-134*unit,17*unit,10,title,ink)
+            local py = isoY+(startY+(i-1)*rowStep)*unit
+            local valueWidth,arrowWidth=surface and 180 or 120,surface and 45 or 23
+            block(isoX,py,column,rowH*unit,buttonColor)
+            hitBox(isoX,py,column,rowH*unit,"exposureHelp",nil,id)
+            label(isoX+9*unit,py+(surface and 13 or 7)*unit,column-(valueWidth+14)*unit,
+                (surface and 28 or 17)*unit,surface and 20 or 10,title,ink)
             if i == 1 then
-                local caption,_,target = button(isoX+column-120*unit,py,120*unit,29*unit,"",id)
+                local caption,_,target = button(isoX+column-valueWidth*unit,py,valueWidth*unit,rowH*unit,"",id,nil,nil,surface and 22 or nil)
                 values[id], rows[#rows+1] = caption, target
             else
-                local sx = isoX+column-120*unit
-                local _,_,target = button(sx,py,23*unit,29*unit,"‹",id,nil,-1,15)
-                button(isoX+column-23*unit,py,23*unit,29*unit,"›",id,nil,1,15)
-                values[id] = label(sx+23*unit,py+7*unit,74*unit,17*unit,10,"",ink,true)
+                local sx = isoX+column-valueWidth*unit
+                local _,_,target = button(sx,py,arrowWidth*unit,rowH*unit,"‹",id,nil,-1,surface and 24 or 15)
+                button(isoX+column-arrowWidth*unit,py,arrowWidth*unit,rowH*unit,"›",id,nil,1,surface and 24 or 15)
+                values[id] = label(sx+arrowWidth*unit,py+(surface and 13 or 7)*unit,(valueWidth-2*arrowWidth)*unit,
+                    (surface and 28 or 17)*unit,surface and 20 or 10,"",ink,true)
                 rows[#rows+1] = target
             end
         end
-        local infoY = isoY+161*unit
-        local info = label(isoX,infoY,column,28*unit,9,"",quiet)
+        local infoY = isoY+(surface and 278 or 161)*unit
+        local info = label(isoX,infoY,column,(surface and 54 or 28)*unit,surface and 18 or 9,"",quiet)
+        if surface then info:SetAutoWrapText(true) end
         local currentConfig
         updateContext = function()
             if not currentConfig then return end
@@ -338,11 +434,15 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
             info:SetText(FText(exposure.help(currentConfig,action,target and target.step)))
         end
         local footerY = top+ph-68*unit
-        button(innerX,footerY,134*unit,24*unit,"BACK TO STUDIO","exposureBack",nil,nil,nil,"back")
-        button(innerX+innerW-134*unit,footerY,134*unit,24*unit,
-            "OPEN VIEWFINDER","finder",nil,nil,nil,"finder")
-        local notice = label(innerX,footerY-22*unit,innerW,18*unit,9,"",gold)
-        local hint = label(innerX,footerY+43*unit,innerW,16*unit,8,"",quiet)
+        local footerWidth,footerHeight=surface and 282 or 134,surface and 37 or 24
+        local _,_,backTarget=button(innerX,footerY,footerWidth*unit,footerHeight*unit,"BACK TO SETTINGS","exposureBack",nil,nil,surface and 20 or nil,"back")
+        local _,_,finderTarget=button(innerX+innerW-footerWidth*unit,footerY,footerWidth*unit,footerHeight*unit,
+            "OPEN VIEWFINDER","finder",nil,nil,surface and 20 or nil,"finder")
+        rows[#rows+1]=backTarget
+        rows[#rows+1]=finderTarget
+        local notice = label(innerX,footerY-(surface and 36 or 22)*unit,surface and column or innerW,
+            (surface and 30 or 18)*unit,surface and 17 or 9,"",gold)
+        local hint = label(innerX,footerY+43*unit,innerW,(surface and 24 or 16)*unit,surface and 16 or 8,"",quiet)
         function ui.notice(value) notice:SetText(FText(value)) end
         function ui.update(_,_,_,_,_,config,controller)
             currentConfig = config
@@ -367,7 +467,124 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         return attach()
     end
 
-    local innerX, innerW = panelHeader(x,y,panelW,panelH,"PHOTO STUDIO","finder")
+    if surface then
+        unit=1
+        label(32,20,900,44,32,'CAMERA SETTINGS',ink)
+        block(32,69,w-64,2,gold)
+        local tabs={}
+        local tabGap=8
+        local tabWidth=(w-64-(#cards-1)*tabGap)/#cards
+        for i,card in ipairs(cards) do
+            local px=32+(i-1)*(tabWidth+tabGap)
+            local _,_,target=button(px,82,tabWidth,42,card:upper(),'card',i,nil,20)
+            target.selectedMark=block(px+8,118,tabWidth-16,3,gold)
+            tabs[i]=target
+        end
+        -- Keep the original 48-frame artwork on the physical LCD. Clip the
+        -- sprite sheet to one cell, as in the older viewport Studio.
+        local artW,artH=240,240*96/112
+        local artClip=add('CanvasPanel',84,141,artW,artH)
+        ue.call(widgetPath..'SetClipping',artClip,1)
+        local artwork=add('Image',0,0,artW*8,artH*6,artClip)
+        local artName,artStart,artFrame,artNow,artTexture
+        local title=label(36,354,345,50,38,'',ink)
+        local detail=label(38,408,342,40,20,'',quiet);detail:SetAutoWrapText(true)
+        local panels,values={},{ }
+        local function action(y,text,action,card,step)
+            return button(416,y,568,46,text,action,card,step,25)
+        end
+        local function cycle(card)
+            button(416,148,276,46,'PREVIOUS','step',card,-1,25)
+            button(708,148,276,46,'NEXT','step',card,1,25)
+        end
+        for i,card in ipairs(cards) do
+            displayCard=i
+            panels[i]=add('CanvasPanel',0,0,w,h)
+            activeParent=panels[i]
+            if card=='photos' then
+                action(148,'OUTPUT FORMAT','outputOpen')
+                label(416,211,568,23,18,'PHOTO FOLDER',quiet)
+                action(239,'OPEN FOLDER','openPhotos')
+                action(293,'CHOOSE FOLDER','choosePhotos')
+                action(347,'RESTORE DEFAULT FOLDER','resetPhotos')
+            elseif card=='lens' then
+                cycle(i)
+                values.dof=action(219,'','dofBoost',nil,1)
+                values.aim=action(285,'','aimScaling')
+            elseif card=='film' or card=='subjects' then
+                cycle(i)
+                if card=='subjects' then action(219,'PLACE SUBJECT','select',i) end
+            elseif card=='frame' then
+                cycle(i)
+                local caption,_,target=action(207,'ROTATE CAMERA','portrait')
+                values.rotate,values.rotateTarget=caption,target
+                values.reticle=action(266,'','reticle',nil,1)
+                values.grid=action(325,'','grid')
+            elseif card=='exposure' then
+                action(174,'EXPOSURE SETTINGS','exposureOpen')
+            end
+            activeParent=nil
+        end
+        displayCard=nil
+        for i,panel in ipairs(panels) do ue.call(widgetPath..'SetVisibility',panel,i==1 and 3 or 2) end
+        for _,target in ipairs(targets) do target.enabled=not target.displayCard or target.displayCard==1 end
+        local notice=label(36,450,w-72,26,18,'',quiet)
+        block(32,481,w-64,2,quiet)
+        button(32,493,270,43,'OPEN VIEWFINDER','finder',nil,nil,23)
+        button(320,493,270,43,'KEYBINDS','keybinds',nil,nil,23)
+        button(608,493,376,43,'BACK TO CAMERA','close',nil,nil,23)
+        function ui.update(selected,content,portrait,square,reticle,config,controller)
+            for i,target in ipairs(tabs) do
+                target.selected=i==selected
+                ue.call(widgetPath..'SetVisibility',target.selectedMark,target.selected and 3 or 2)
+                paint(target)
+            end
+            for i,panel in ipairs(panels) do ue.call(widgetPath..'SetVisibility',panel,i==selected and 3 or 2) end
+            for _,target in ipairs(targets) do target.enabled=not target.displayCard or target.displayCard==selected end
+            if square then values.rotateTarget.enabled=false end
+            if focused and focused.enabled==false then focus(tabs[selected]) end
+            paint(values.rotateTarget)
+            values.rotate:SetColorAndOpacity({SpecifiedColor=square and quiet or ink,ColorUseRule=0})
+            local card=cards[selected];local data=content[card]
+            local defaults={photos='folder',lens='lens50',film='neutral',frame='frame2',subjects='subject1',exposure='exposure'}
+            local nextArt=card=='exposure' and 'exposure' or data[3] or defaults[card]
+            if nextArt~=artName then
+                artTexture=texture('Studio/'..nextArt)
+                artwork:SetBrushFromTexture(artTexture,false)
+                artName=nextArt;artStart=artNow;artFrame=nil
+                ue.call(widgetPath..'SetRenderTranslation',artwork,{X=0,Y=0})
+            end
+            title:SetText(FText(card=='exposure' and config.modes[config.mode][2] or data[1]))
+            detail:SetText(FText(card=='exposure' and (config.auto and 'AUTO ISO ON' or 'ISO '..config.isos[config.iso])
+                or card=='film' and not captureConfig.outputs[captureConfig.format].png and 'HDR output is ungraded. Film look affects preview / PNG.' or data[2]))
+            values.dof:SetText(FText('LENS BLUR    '..config.dofStrengths[config.dofBoost]..'x'))
+            values.aim:SetText(FText(content.lens[4] and 'AIM SCALING ON' or 'AIM SCALING OFF'))
+            values.rotate:SetText(FText(square and 'SQUARE FRAME' or portrait and 'SET LANDSCAPE' or 'SET PORTRAIT'))
+            values.reticle:SetText(FText('RETICLE    '..reticle:upper()))
+            values.grid:SetText(FText(config.grid and 'THIRDS GRID ON' or 'THIRDS GRID OFF'))
+        end
+        function ui.notice(value)
+            notice:SetText(FText(value or ''))
+            notice:SetColorAndOpacity({SpecifiedColor=value~='' and gold or quiet,ColorUseRule=0})
+        end
+        function ui.tick(now)
+            artNow=now
+            if not artName then return end
+            if not ue.valid(artTexture) then
+                artTexture=texture('Studio/'..artName)
+                artwork:SetBrushFromTexture(artTexture,false)
+            end
+            artStart=artStart or now
+            local frame=math.floor(math.max(0,now-artStart)*10)%48
+            if frame==artFrame then return end
+            artFrame=frame
+            ue.call(widgetPath..'SetRenderTranslation',artwork,
+                {X=-(frame%8)*artW,Y=-math.floor(frame/8)*artH})
+        end
+        return attach()
+    end
+
+    local innerX, innerW = panelHeader(x,y,panelW,panelH,"CAMERA SETTINGS","finder")
     label(innerX+30*unit,y+33*unit,innerW-30*unit,13*unit,8,"CAMERA SETUP",quiet)
 
     local footerY = y+panelH-67*unit

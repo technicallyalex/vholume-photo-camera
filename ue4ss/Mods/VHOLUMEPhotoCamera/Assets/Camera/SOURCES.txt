@@ -1,0 +1,26 @@
+Camera surface textures by ambientCG / Lennart Demes.
+License: Creative Commons CC0 1.0 Universal.
+License and redistribution terms: https://docs.ambientcg.com/license/
+CC0 text: https://creativecommons.org/publicdomain/zero/1.0/
+
+Metal012.png - brushed, scratched silver steel
+https://ambientcg.com/view?id=Metal012
+Original 1K PNG color map, not modified.
+SHA256 3ee176198f3c3f20a4b328bbb3b5476811f17da5a76f2d8004139f080359265d
+
+Metal029.png - charcoal powder-coated steel
+https://ambientcg.com/view?id=Metal029
+Original 1K PNG color map, not modified.
+SHA256 dfbe8f3a8e1e1188d0e84b85119d070870e06431f1686eaa65f649d84bf39568
+
+Leather037.png - dark leather grip
+https://ambientcg.com/view?id=Leather037
+Original 1K PNG color map, not modified.
+SHA256 f7e24e580a1de22e64f79bf1deff88a70003c3db259b48fdea26ab6025428f20
+
+The mod imports these maps and tints them at runtime through the game's own
+M_DreamUV_BC mesh-UV material (Tex and Albedo Tint). The earlier local
+triplanar parent rendered a checkerboard fallback in the current game build.
+Game assets are referenced, not redistributed.
+Original download archives and a fetch manifest are retained privately in
+.work/camera-texture-sources; tools/fetch-camera-textures.py reproduces fetching.

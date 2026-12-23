@@ -2,11 +2,20 @@ local directory = assert(debug.getinfo(1, "S").source:match("^@(.+[\\/])"))
 local buildControls = dofile(directory .. "controls.lua")
 local buildAnimation = dofile(directory .. "animation.lua")
 local buildHUD = dofile(directory .. "finder_hud.lua")
+local buildLCD=dofile(directory.."camera_lcd.lua")
+local buildCanvas=dofile(directory.."lcd_canvas.lua")
 
-return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, grid)
-    local ui = { raised = raised }
-    local dpi, w, h = rect.dpi, rect.width, rect.height
-    local unit = rect.unit
+return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, grid, surface)
+    assert(raised or surface, "Lowered photo controls require the camera LCD")
+    local ui = { raised = raised,worldSurface=surface~=nil }
+    local construct=StaticConstructObject
+    if surface then
+        ui.renderer=buildCanvas(ue,pc,surface)
+        ue,construct=ui.renderer.ue,ui.renderer.construct
+    end
+    local size=surface or rect
+    local dpi, w, h = size.dpi, size.width, size.height
+    local unit = surface and 1 or rect.unit
     local function rgb(r, g, b, a)
         return { R = r, G = g, B = b, A = a or 1 }
     end
@@ -19,13 +28,13 @@ return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, gri
     local widget = library:Create(pc, widgetClass, pc)
     assert(ue.valid(widget), "Cannot create the photo overlay")
     local tree = widget.WidgetTree
-    local canvas = StaticConstructObject(ue.object("/Script/UMG.CanvasPanel"), tree)
+    local canvas = construct(ue.object("/Script/UMG.CanvasPanel"), tree)
     assert(ue.valid(canvas), "Cannot create the viewfinder canvas")
     tree.RootWidget = canvas
     local font = ue.load("/Engine/EngineFonts/Roboto.Roboto")
 
     local function add(kind, x, y, width, height, parent)
-        local child = StaticConstructObject(ue.object("/Script/UMG." .. kind), tree)
+        local child = construct(ue.object("/Script/UMG." .. kind), tree)
         assert(ue.valid(child), "Cannot construct " .. kind)
         local slot = ue.call("/Script/UMG.CanvasPanel:AddChildToCanvas", parent or canvas, child)
         slot:SetPosition({ X = x / dpi, Y = y / dpi })
@@ -74,15 +83,32 @@ return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, gri
         or { "lens", 77, "LENS", key("lensPrev"), key("lensNext") }
     local frame = { "frame", 78, "ROTATE", controller and "RB + Y" or key("frame") }
     local walk = { "walk", 88, "SLOW WALK", controller and "L3" or key("walk") }
-    local studio = { "studio", 94, "STUDIO", controller and "Y" or key("studio") }
+    local studio = { "studio", 147, "CAMERA SETTINGS", controller and "Y" or key("studio") }
     local placeSubject = { "placeStart", 103, "PLACE SUBJECT", key("placeStart") }
 
     if raised then
+        -- Replace the physical bezel with the same-sized matte while the
+        -- glass dissolves. Keep the HUD on its own layer until eye contact.
+        local surround=canvas
         local x, y, fw, fh = rect.x, rect.y, rect.w, rect.h
         block(0, 0, w, y, matte)
         block(0, y + fh, w, h - y - fh, matte)
         block(0, y, x, fh, matte)
         block(x + fw, y, w - x - fw, fh, matte)
+        canvas=add("CanvasPanel",0,0,w,h,surround)
+        local atEye,framed
+        function ui.setAtEye(ready,glass)
+            local frame=ready or glass or false
+            if framed~=frame then
+                ue.call("/Script/UMG.Widget:SetVisibility",surround,frame and 3 or 2)
+                framed=frame
+            end
+            if ready~=atEye then
+                ue.call("/Script/UMG.Widget:SetVisibility",canvas,ready and 3 or 2)
+                atEye=ready
+            end
+        end
+        ui.setAtEye(false)
         local lip = math.max(2, 2 * unit)
         block(x - lip, y - lip, fw + lip * 2, lip, edge)
         block(x - lip, y + fh, fw + lip * 2, lip, edge)
@@ -121,6 +147,8 @@ return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, gri
         ui.curtainTravel = fh / (2 * dpi)
         ue.call("/Script/UMG.Widget:SetVisibility", ui.curtain, 2)
         toastY = y + fh - 30 * unit
+    elseif surface then
+        toastY=buildLCD(ue,ui,draw,binds,controller,surface.portrait)
     else
         local width = math.min(616 * unit, w - 30 * unit)
         local cardHeight = 91
@@ -148,7 +176,7 @@ return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, gri
         ui.summary = text(x + 115 * unit, y + 28 * unit, width - 126 * unit, 16 * unit, 9.5, dim)
         local controlsX = x + 92 * unit
         local controlsWidth = width - 104 * unit
-        local finder = { "finder", 110, "RAISE FINDER", controller and "LT" or key("finder") }
+        local finder = { "finder", 138, "RAISE VIEWFINDER", controller and "LT" or key("finder") }
         local shooting = add("CanvasPanel",controlsX,y+47*unit,controlsWidth,19*unit)
         ui.addControlRow(0, 0, controlsWidth, { finder, lens, frame }, shooting, true)
         ui.addControlRow(controlsX, y + 69 * unit, controlsWidth, { walk, studio, placeSubject }, nil, true)
@@ -183,13 +211,15 @@ return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, gri
         toastY = y - 26 * unit
     end
 
-    ui.notice = add("CanvasPanel", w / 2 - 110 * unit, toastY, 220 * unit, 21 * unit)
-    block(0, 0, 220 * unit, 21 * unit, rgb(0.025, 0.036, 0.029, 0.90), ui.notice)
-    ui.status = text(0, 2 * unit, 220 * unit, 17 * unit, 11, ink, "", ui.notice)
+    local noticeWidth=surface and w-64 or 220*unit
+    ui.notice = add("CanvasPanel", (w-noticeWidth)/2, toastY, noticeWidth, surface and 36 or 21 * unit)
+    block(0, 0, noticeWidth, surface and 36 or 21 * unit, rgb(0.025, 0.036, 0.029, 0.90), ui.notice)
+    ui.status = text(0, 2 * unit, noticeWidth, surface and 32 or 17 * unit, surface and 22 or 11, ink, "", ui.notice)
     ue.call("/Script/UMG.TextLayoutWidget:SetJustification", ui.status, 1)
     ue.call("/Script/UMG.Widget:SetRenderOpacity", ui.notice, 0)
-    local queueY=raised and math.max(5*unit,rect.y-58*unit) or toastY-21*unit
-    local saveStatus=text(w-280*unit,queueY,260*unit,17*unit,9,rgb(.88,.73,.47),"")
+    local queueY=surface and h-30 or raised and math.max(5*unit,rect.y-58*unit) or toastY-21*unit
+    local saveStatus=text(surface and 32 or w-280*unit,queueY,surface and w-64 or 260*unit,
+        surface and 28 or 17*unit,surface and 18 or 9,rgb(.88,.73,.47),"")
     ue.call("/Script/UMG.TextLayoutWidget:SetJustification",saveStatus,2)
     function ui.setSaveStatus(value) saveStatus:SetText(FText(value)) end
     buildAnimation(ue, ui, canvas, unit, dpi, cameraArt)
@@ -198,10 +228,19 @@ return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, gri
     function ui.visible(visible)
         ue.call("/Script/UMG.Widget:SetVisibility", widget, visible and 3 or 2)
     end
+    function ui.close()
+        if ue.valid(widget) then ui.visible(false) end
+        if ui.releaseSurface then ui.releaseSurface() end
+        if ui.renderer then ui.renderer.release()
+        elseif ue.valid(widget) then ue.call('/Script/UMG.Widget:RemoveFromParent',widget) end
+        ui.releaseSurface=nil
+    end
 
-    ue.call("/Script/UMG.UserWidget:AddToViewport", widget, 80)
-    ue.call("/Script/UMG.UserWidget:SetDesiredSizeInViewport", widget, { X = w / dpi, Y = h / dpi })
-    ue.call("/Script/UMG.UserWidget:SetPositionInViewport", widget, { X = 0, Y = 0 }, false)
+    if not surface then
+        ue.call("/Script/UMG.UserWidget:AddToViewport", widget, 80)
+        ue.call("/Script/UMG.UserWidget:SetDesiredSizeInViewport", widget, { X = w / dpi, Y = h / dpi })
+        ue.call("/Script/UMG.UserWidget:SetPositionInViewport", widget, { X = 0, Y = 0 }, false)
+    end
     ui.widget = widget
     return ui
 end

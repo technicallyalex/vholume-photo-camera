@@ -198,6 +198,10 @@ class FolderService:
 
 
 def launch(argv, base=None):
+    if os.environ.get('PROTON_USE_WINED3D', '0') not in ('', '0'):
+        raise RuntimeError('Photo Camera supports Proton with DXVK / VKD3D-Proton. Remove PROTON_USE_WINED3D=1 '
+                           'from the Steam launch options and enable a Vulkan-capable driver. '
+                           'WineD3D is not a supported photo-rendering backend.')
     import fcntl
     import importlib.util
     spec=importlib.util.spec_from_file_location("vholume_native_dng",Path(__file__).resolve().parent/"native_dng.py")

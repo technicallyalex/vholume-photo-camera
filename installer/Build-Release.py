@@ -30,12 +30,12 @@ def main():
     parser.add_argument('--loader-bundle', type=Path, required=True,
                         help='An existing installer ZIP containing the tested UE4SS archive')
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--version', default='1.1.0', help='Expected camera version banner')
+    parser.add_argument('--version', default='1.1.2', help='Expected camera version banner')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     mod = root / 'ue4ss/Mods/VHOLUMEPhotoCamera'
     files = sorted(p for p in mod.rglob('*') if p.is_file())
-    assert len(files) == 109, 'Unexpected release payload'
+    assert len(files) == 126, 'Unexpected release payload'
     assert not any(p.is_symlink() or (p.suffix.lower() not in ('.lua', '.png', '.mp4', '.ps1', '.txt') and p.relative_to(mod).as_posix() != 'Tools/PhotoCameraDng.exe') for p in files)
     assert re.fullmatch(r'\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?', args.version)
     assert ('Photo Camera ' + args.version + ' ready') in (mod / 'Scripts/main.lua').read_text(encoding='utf-8')

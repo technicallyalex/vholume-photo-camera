@@ -6,7 +6,7 @@ $modName = 'VHOLUMEPhotoCamera'
 $exeName = 'VHOLUME-Win64-Shipping.exe'
 $modZip = Join-Path $PSScriptRoot 'VHOLUME-Photo-Camera.zip'
 $loaderZip = Join-Path $PSScriptRoot 'UE4SS_v3.0.1-1011-gb50986bd.zip'
-$modHash = 'C72B1A026D300AAA45790507F8323CECE8FE4F562FB53639114E2696A5E0CD7C'
+$modHash = '48238BC408C5351697EF66C5EB7D7AA64A5B3551159DE0953E9D0CE36D0935B8'
 $loaderHash = 'AA181789DC7226BCEC94F13F054FF10477D7383321FFB98DBC3666A159B182A8'
 $loaderDllHash = '2AD348BF2025BD26B2AA63B478D9813AFBD4E656C9BCFB3FDF6752C4D285F298'
 
@@ -105,7 +105,7 @@ function Install-PhotoCamera([string]$bin) {
             (Test-Path -LiteralPath (Join-Path $bin 'UE4SS.dll')) -or (Test-Path -LiteralPath (Join-Path $bin 'xinput1_3.dll')))) {
         throw "Found a partial or custom UE4SS installation in $bin. Use the manual install steps for this setup."
     }
-    Write-Host "Installing Photo Camera 1.1.0 in $bin"
+    Write-Host "Installing Photo Camera 1.1.2 in $bin"
     if ($existingLoader) {
         Write-Host 'Using your existing UE4SS installation.'
         if ((Get-FileHash -LiteralPath $core).Hash -ne $loaderDllHash) {
@@ -162,7 +162,7 @@ function Install-PhotoCamera([string]$bin) {
     }
 
     if ($movedOld) { Write-Host "Previous Photo Camera backed up to $backup" }
-    Write-Host 'Installed. Start VHOLUME and enter a level. Press 5 for camera mode or 6 for Photo Studio.'
+    Write-Host 'Installed. Start VHOLUME and enter a level. Press 5 for camera mode or 6 for Camera Settings.'
 }
 $mutex = [Threading.Mutex]::new($false, 'Local\VHOLUMEPhotoCameraInstaller')
 $ownsMutex = $false

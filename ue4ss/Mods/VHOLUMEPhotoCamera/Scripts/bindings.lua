@@ -3,7 +3,7 @@ return function(ue, log, exposure)
     binds.groups = {
         {"Camera",
             {"equip","Toggle camera mode","Five"},
-            {"studio","Open / close Photo Studio","Six"}, {"finder","Raise / lower finder","RightMouseButton"},
+            {"studio","Toggle Camera Settings","Six"}, {"finder","Raise / lower finder","RightMouseButton"},
             {"shoot","Shutter / place subject","LeftMouseButton"},
             {"lensPrev","Previous lens","LeftBracket"}, {"lensNext","Next lens","RightBracket"},
             {"walk","Toggle slow walk","V"}, {"frame","Rotate frame","P"}},
@@ -17,7 +17,7 @@ return function(ue, log, exposure)
             {"placeLeft","Turn subject left","Z"}, {"placeRight","Turn subject right","X"},
             {"placePose","Cycle pose in placement","C"},
             {"placeUndo","Undo last placed subject","BackSpace"}},
-        {"Studio",
+        {"Settings",
             {"menuLeft","Previous card","Left"}, {"menuRight","Next card","Right"},
             {"menuNext","Next value","Up"}, {"menuPrev","Previous value","Down"},
             {"menuSelect","Use selected card","Enter"}},

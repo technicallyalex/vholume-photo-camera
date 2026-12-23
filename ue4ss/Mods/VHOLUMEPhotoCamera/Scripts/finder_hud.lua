@@ -187,7 +187,7 @@ return function(ue, ui, rect, binds, controller, draw)
     local actions = {
         {"shoot","TAKE PHOTO",controller and "RT" or token("shoot"),gold},
         {"finder","LOWER FINDER",controller and "LT" or token("finder"),gold},
-        {"studio","PHOTO STUDIO",controller and "Y" or token("studio"),gold},
+        {"studio","CAMERA SETTINGS",controller and "Y" or token("studio"),gold},
         {"frame","ROTATE",controller and "RB+Y" or token("frame"),gold},
         {"dof","DOF",controller and "B" or token("dof"),activeInk},
         {"walk","SLOW WALK",controller and "L3" or token("walk"),activeInk},

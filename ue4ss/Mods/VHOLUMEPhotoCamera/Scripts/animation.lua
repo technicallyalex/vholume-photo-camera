@@ -1,8 +1,8 @@
 return function(ue, ui, canvas, unit, dpi, art)
     local widget = "/Script/UMG.Widget:"
     local transitions = {
-        equip = { .22, 23 }, raise = { .20, 19 }, lower = { .18, -15 },
-        frame = { .19, 0 }, stow = { .16, 24 },
+        equip = { .46, 30 }, lower = { .30, 38 },
+        frame = { .19, 0 }, stow = { .38, 44 },
     }
     local pulse = {
         lens = "lens", aperture = "aperture", af_lock = "af", af_miss = "af", focus = "focus",
@@ -35,7 +35,7 @@ return function(ue, ui, canvas, unit, dpi, art)
         local id = pulse[effect]
         if id then ui.pulseControl(id, now) end
         local params = transitions[effect]
-        if params then transition = { now, params[1], params[2], effect == "stow" } end
+        if params then transition = { now, params[1], params[2], effect == "stow", effect } end
         if effect == "lens" then lensTurn = { now, direction or 1 } end
         if (effect == "af_lock" or effect == "af_miss") and ui.focusRing then
             local locked = effect == "af_lock"
@@ -56,7 +56,7 @@ return function(ue, ui, canvas, unit, dpi, art)
         if ui.tickCameraArt then ui.tickCameraArt(now) end
         if transition then
             local t = math.min(1, math.max(0, (now - transition[1]) / transition[2]))
-            local remain = (1 - t) ^ 3
+            local remain = 1 - t*t*(3-2*t)
             local amount = transition[4] and 1 - remain or remain
             opacity(canvas, 1 - amount)
             offset(canvas, 0, amount * transition[3] * scale)

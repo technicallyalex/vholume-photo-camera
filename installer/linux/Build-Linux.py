@@ -27,11 +27,11 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--loader-bundle',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--version',default='1.1.0')
+    parser.add_argument('--version',default='1.1.2')
     args=parser.parse_args();assert re.fullmatch(r'\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?',args.version)
     root=Path(__file__).resolve().parents[2];mod=root/'ue4ss/Mods/VHOLUMEPhotoCamera'
     files=sorted(p for p in mod.rglob('*') if p.is_file() and '__pycache__' not in p.parts)
-    assert len(files)==109,len(files)
+    assert len(files)==126,len(files)
     assert all(not p.is_symlink() for p in files)
     prefix='ue4ss/Mods/VHOLUMEPhotoCamera/'
     entries={prefix+p.relative_to(mod).as_posix():p.read_bytes() for p in files}
@@ -43,7 +43,11 @@ def main():
         if name.startswith('Proton/Native/') and p.name not in ('PhotoCameraDng','DOTNET-LICENSE.txt','DOTNET-THIRD-PARTY-NOTICES.txt'):continue
         assert not p.is_symlink(),p
         entries[prefix+name]=p.read_bytes()
-    assert ('Photo Camera '+args.version+' ready').encode() in entries[prefix+'Scripts/main.lua']
+    main_key=prefix+'Scripts/main.lua'
+    body=entries[main_key].decode('utf-8')
+    body,n=re.subn(r'Photo Camera \d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)? ready','Photo Camera '+args.version+' ready',body);assert n==1
+    body,n=re.subn(r'"build":"\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?"','"build":"'+args.version+'"',body);assert n==1
+    entries[main_key]=body.encode('utf-8')
     native=entries[prefix+'Proton/Native/PhotoCameraDng']
     assert native[:4]==b'\x7fELF' and native[18:20]==b'\x3e\x00','Expected Linux x86-64 native DNG converter'
     proof=json.loads((root/'tools/dng/NATIVE-BUILD.json').read_text())
@@ -64,8 +68,9 @@ def main():
     loader_name='UE4SS_v3.0.1-1011-gb50986bd.zip'
     with zipfile.ZipFile(args.loader_bundle) as old:loader=old.read(loader_name)
     assert digest(loader)=='aa181789dc7226bcec94f13f054ff10477d7383321ffb98dbc3666a159b182a8'
+    guide=re.sub(r'(?m)^\*\*Version \S+', '**Version '+args.version,(root/'GUIDE.md').read_text())
     bundle={'install-linux.py':body.encode(),'Install Photo Camera.sh':(root/'installer/linux/Install Photo Camera.sh').read_bytes(),
-        'README.md':(root/'LINUX.md').read_bytes(),'GUIDE.md':(root/'GUIDE.md').read_bytes(),
+        'README.md':(root/'LINUX.md').read_bytes(),'GUIDE.md':guide.encode(),
         'RELEASE-NOTES.md':(root/'RELEASE-NOTES.md').read_bytes(),payload_name:payload.read_bytes(),loader_name:loader}
     for name in ('LinearDng.cs','NativeDng.csproj','Build-Linux.sh','NATIVE-BUILD.json','LICENSE.txt','README.md'):
         bundle['source/DNG/'+name]=(root/'tools/dng'/name).read_bytes()

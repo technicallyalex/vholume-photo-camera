@@ -58,3 +58,8 @@ for file in fixture.glob('*dng*'):
 check(loadfile(state,str(root/'tests/dng-jobs.lua').encode()) or pcall(state,0,0,0))
 
 check(loadfile(state,str(root/'tests/exposure.lua').encode()) or pcall(state,0,0,0))
+check(loadfile(state,str(root/'tests/optics.lua').encode()) or pcall(state,0,0,0))
+check(loadfile(state,str(root/'tests/viewmodel.lua').encode()) or pcall(state,0,0,0))
+check(loadfile(state,str(root/'tests/carry-motion.lua').encode()) or pcall(state,0,0,0))
+check(loadfile(state,str(root/'tests/camera-hands-studio.lua').encode()) or pcall(state,0,0,0))
+check(loadfile(state,str(root/'tests/lcd-canvas.lua').encode()) or pcall(state,0,0,0))

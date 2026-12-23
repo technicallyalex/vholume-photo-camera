@@ -54,14 +54,20 @@ function image.exr(path)
         local lines=({[0]=1,[1]=1,[2]=1,[3]=16,[4]=32})[compression]
         assert(lines,"Unsupported EXR compression")
         local chunks=math.ceil(height/lines)
-        for _=1,chunks do
-            local offset=string.unpack("<I8",assert(file:read(8)))
-            local cursor=file:seek()
-            assert(offset>=cursor and offset+8<length,"Truncated EXR offset")
-            file:seek("set",offset)
-            local y,bytes=string.unpack("<i4I4",assert(file:read(8)))
+        -- Read the offset table once. Validate chunk headers out of bounded
+        -- windows rather than seeking between the table and each scanline.
+        local offsets=assert(file:read(chunks*8))
+        local first=file:seek()
+        local start,window=0,""
+        for i=1,chunks do
+            local offset=string.unpack("<I8",offsets,(i-1)*8+1)
+            assert(offset>=first and offset+8<length,"Truncated EXR offset")
+            if offset<start or offset+8>start+#window then
+                start=assert(file:seek("set",offset))
+                window=assert(file:read(262144))
+            end
+            local y,bytes=string.unpack("<i4I4",window,offset-start+1)
             assert(y>=0 and y<height and bytes>0 and offset+8+bytes<=length,"Truncated EXR data")
-            file:seek("set",cursor)
         end
         return width,height
     end)

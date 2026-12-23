@@ -87,6 +87,8 @@ return function(ue, pose)
             ue.call(actorPath.."FinishAddComponent",shot.actor,holder,false,identity)
             return holder
         end
+        -- The sRGB resolve survives until the next render frame too.
+        if shot.png then shot.outputTarget=target(shot,3);retain(shot.outputTarget) end
         if shot.duration>0 then
             shot.sumTarget=target(shot,6);retain(shot.sumTarget)
             ue.object(rendering):ClearRenderTarget2D(active.pc,shot.sumTarget,black)
@@ -125,20 +127,27 @@ return function(ue, pose)
         return elapsed == shot.duration, shot.duration - elapsed
     end
 
-    function motion.save(shot)
+    -- The engine reads back the target and queues encoding on its image
+    -- workers. Keep the targets alive until the corresponding files validate.
+    local function export(rt,path,format)
+        local lib=ue.object("/Script/ImageWriteQueue.Default__ImageWriteBlueprintLibrary")
+        ue.call("/Script/ImageWriteQueue.ImageWriteBlueprintLibrary:ExportToDisk",lib,rt,path,
+            {Format=format,CompressionQuality=format==0 and -1 or 0,bOverwriteFile=false,bAsync=true})
+    end
+
+    function motion.resolve(shot)
         local source=shot.sumTarget or shot.sampleTarget
         if shot.png then
-            shot.outputTarget = target(shot,3) -- RTF_RGBA8_SRGB
             draw(shot,source,shot.outputTarget,1,0)
-            local dir,file=shot.partPath:match("^(.*)[/\\]([^/\\]+)$")
-            assert(dir and file,"Invalid photo output path")
-            ue.object(rendering):ExportRenderTarget(shot.owner.pc,shot.outputTarget,dir,file)
         end
+    end
+
+    function motion.save(shot)
+        local source=shot.sumTarget or shot.sampleTarget
+        if shot.png then export(shot.outputTarget,shot.partPath,0) end
         if shot.exr then
             local raw=shot.rawSumTarget or shot.rawTarget or source
-            local lib=ue.object("/Script/ImageWriteQueue.Default__ImageWriteBlueprintLibrary")
-            ue.call("/Script/ImageWriteQueue.ImageWriteBlueprintLibrary:ExportToDisk",lib,raw,shot.exrPartPath,
-                {Format=3,CompressionQuality=0,bOverwriteFile=false,bAsync=false})
+            export(raw,shot.exrPartPath,3)
         end
     end
 
