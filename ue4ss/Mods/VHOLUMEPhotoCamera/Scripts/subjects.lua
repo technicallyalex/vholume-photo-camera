@@ -67,7 +67,7 @@ return function(ue, system, pose, log)
         ue.call("/Script/Engine.StaticMeshComponent:SetStaticMesh", model.head, head)
         ue.call(scenePath .. "K2_AttachToComponent", model.head, model.body, FName("neck_01"), 0, 0, 0, false)
         ue.call(scenePath .. "K2_SetRelativeLocationAndRotation", model.head,
-            { X=-1.29, Y=1, Z=-.03 }, { Pitch=-89.52, Yaw=-205.34, Roll=180 }, false, {}, true)
+            { X=-1.29, Y=1, Z=-.03 }, { Pitch=-89.52, Yaw=-205.34, Roll=180 }, false, ue.discardHit(), true)
         ue.call(scenePath .. "SetRelativeScale3D", model.head, { X=.32, Y=.32, Z=.32 })
         -- The separate face and hair replace the body's opaque head shell.
         local materials = body.Materials
@@ -196,7 +196,7 @@ return function(ue, system, pose, log)
                 model.posePending = false
             end
             p.Z = p.Z + model.groundOffset
-            ue.call(actorPath .. "K2_SetActorLocationAndRotation", model.actor, p, r, false, {}, true)
+            ue.call(actorPath .. "K2_SetActorLocationAndRotation", model.actor, p, r, false, ue.discardHit(), true)
             ue.call(actorPath .. "SetActorHiddenInGame", model.actor, false)
             active.subjectTarget = p
         end)

@@ -66,7 +66,11 @@ return function(ue)
     local identity={Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}}
     local function name(value) return type(value)=="string" and value or value:ToString() end
 
-    function hands.create(body,root,configure)
+    local fitted
+    -- The cooked skeleton is immutable. Keep only the numeric reference
+    -- pose, never the warm-up component, its materials or borrowed structs.
+    local reference
+    function hands.create(body,root,configure,prepareOnly)
         local asset=ue.load("/Game/Characters/Robert/RobertSkinny/SK_RobertSkinny.SK_RobertSkinny")
         assert(ue.valid(asset),"Articulated player hand mesh unavailable")
         local mesh=ue.call("/Script/Engine.Actor:AddComponentByClass",body.actor,
@@ -75,7 +79,7 @@ return function(ue)
         body.hands={mesh=mesh,bones={},order={},arms={}}
         configure(mesh)
         assert(ue.call(scene.."K2_AttachToComponent",mesh,root,FName("None"),0,0,0,false),"Cannot attach camera hands")
-        ue.call(scene.."K2_SetRelativeLocationAndRotation",mesh,offset,{Pitch=0,Yaw=-90,Roll=0},false,{},true)
+        ue.call(scene.."K2_SetRelativeLocationAndRotation",mesh,offset,{Pitch=0,Yaw=-90,Roll=0},false,ue.discardHit(),true)
         ue.call(scene..'SetRelativeScale3D',mesh,{X=meshScale,Y=meshScale,Z=meshScale})
         ue.call(skin.."SetSkinnedAssetAndUpdate",mesh,asset,true)
         ue.call(skin.."SetForcedLOD",mesh,1)
@@ -105,10 +109,24 @@ return function(ue)
         for i=2,#slots do ue.call(primitive..'SetMaterial',mesh,slots[i],h.material) end
         local count=ue.call(skin.."GetNumBones",mesh)
         assert(count>20 and count<=512,"Unexpected player hand skeleton")
+        local key=asset.GetAddress and asset:GetAddress()
+        if key and reference and reference.key==key and #reference.order==count then
+            h.bones,h.order=reference.bones,reference.order
+            h.forward,h.normal=reference.forward,reference.normal
+            ue.call(skin..'HideBoneByName',mesh,FName('clavicle_l'),0)
+            if prepareOnly then h.mesh,h.material=nil,nil;return h end
+            hands.tick(body,1,{position={X=30,Y=6,Z=-6},rotation={Pitch=-6,Yaw=0,Roll=-5}})
+            return
+        end
         for i=0,count-1 do
             local n=name(ue.call(skin.."GetBoneName",mesh,i))
             local parent=name(ue.call(skin.."GetParentBone",mesh,FName(n)))
             local ref=ue.call(pose.."GetBoneTransformByName",mesh,FName(n),1)
+            if prepareOnly then
+                -- Only numbers survive disposal of the hidden component.
+                local p,q=ref.Translation,ref.Rotation
+                ref={Translation={X=p.X,Y=p.Y,Z=p.Z},Rotation={X=q.X,Y=q.Y,Z=q.Z,W=q.W}}
+            end
             h.bones[n]={ref=ref,parent=parent};h.order[#h.order+1]=n
         end
         local middle,index,little=h.bones.middle_01_r,h.bones.index_01_r,h.bones.pinky_01_r
@@ -127,6 +145,13 @@ return function(ue)
         end
         assert(h.bones.clavicle_l,'Left arm visibility bone unavailable')
         ue.call(skin..'HideBoneByName',mesh,FName('clavicle_l'),0)
+        if prepareOnly then
+            if key then
+                reference={key=key,bones=h.bones,order=h.order,forward=h.forward,normal=h.normal}
+            end
+            h.mesh,h.material=nil,nil
+            return h
+        end
         hands.tick(body,1,{position={X=30,Y=6,Z=-6},rotation={Pitch=-6,Yaw=0,Roll=-5}})
     end
 
@@ -157,9 +182,9 @@ return function(ue)
         thumb={X=-3.42,Y=4.17,Z=4.08},
     }
     local fingers={'thumb','index','middle','ring','pinky'}
-    local function chainPose(h,hand,locals)
+    local function chainPose(h,hand,locals,chain)
         local transforms={hand_r=hand}
-        for _,n in ipairs(h.order) do
+        for _,n in ipairs(chain or h.order) do
             local b=h.bones[n];local parent=transforms[b.parent]
             if parent then
                 transforms[n]={Translation=add(parent.Translation,rotate(parent.Rotation,b.localPosition)),
@@ -176,14 +201,28 @@ return function(ue)
     end
     -- Fit each articulated finger to the camera's actual shutter/grip surfaces.
     -- CCD changes local rotations only: every phalanx keeps its original length.
-    local function fit(h,hand,target,padTargets)
+    local function fit(h,hand,target,padTargets,preparing)
         local locals={}
+        -- Each solver iteration only changes one finger. Follow its actual
+        -- parents up to the palm, including any intermediate helper bones.
+        local chains={}
+        for _,finger in ipairs(fingers) do
+            local n=finger..'_03_r'
+            local chain={}
+            while n~='hand_r' do
+                assert(h.bones[n] and #chain<#h.order,'Invalid finger chain')
+                table.insert(chain,1,n)
+                n=h.bones[n].parent
+            end
+            chains[finger]=chain
+        end
         h.hingeAngles={}
         for _,finger in ipairs({'thumb'}) do
             for iteration=1,28 do
+                if preparing and iteration%12==0 then coroutine.yield() end
                 for joint=3,1,-1 do
                     local n=finger..'_0'..joint..'_r';local b=h.bones[n]
-                    local t=chainPose(h,hand,locals);local current=t[n]
+                    local t=chainPose(h,hand,locals,chains[finger]);local current=t[n]
                     local a,c=sub(tip(h,t,finger),current.Translation),sub(target[finger],current.Translation)
                     if length(a)>1e-5 and length(c)>1e-5 then
                         local delta=between(a,c)
@@ -220,10 +259,11 @@ return function(ue)
             end
             for joint=1,3 do locals[finger..'_0'..joint..'_r']=rotation(joint) end
             for iteration=1,55 do
+                if preparing and iteration%12==0 then coroutine.yield() end
                 for joint=3,1,-1 do
                     for pass=1,(joint==1 and 2 or 1) do
                         local n=finger..'_0'..joint..'_r';local b=h.bones[n];local parameter=parameters[joint]
-                        local transforms=chainPose(h,hand,locals);local current=transforms[n]
+                        local transforms=chainPose(h,hand,locals,chains[finger]);local current=transforms[n]
                         local base=product(transforms[b.parent].Rotation,b.localRotation)
                         local axis=pass==2 and rotate(base,parameter.side)
                             or rotate(product(base,axisAngle(parameter.side,parameter.splay)),parameter.axis)
@@ -255,17 +295,33 @@ return function(ue)
         end
         return locals
     end
-    function hands.tick(body,grip,frame,motion)
+    function hands.prepare(h)
+        hands.tick({hands=h},1,{position={X=30,Y=6,Z=-6},rotation={Pitch=-6,Yaw=0,Roll=-5}},nil,true)
+    end
+    function hands.tick(body,grip,frame,motion,preparing)
         local h=body.hands
         if not h then return end
-        assert(ue.valid(h.mesh),'Camera hands left the world')
-        frame=frame or h.frame;assert(frame,'Camera grip frame missing');h.frame=frame
+        assert(preparing or ue.valid(h.mesh),'Camera hands left the world')
+        frame=frame or h.frame;assert(frame,'Camera grip frame missing')
+        local swing=motion and (motion.swing or math.sin(2*math.pi*motion.phase)*motion.weight) or 0
+        -- View rotation is inherited from the parent. At rest or inspecting
+        -- settings the camera-relative rig does not need another IK solve.
+        local prev=h.frame
+        if h.updateArm and prev and grip==h.lastGrip and frame.lift==prev.lift
+                and frame.inspect==prev.inspect and frame.carry==prev.carry and frame.portrait==prev.portrait
+                and math.abs(swing-h.lastSwing)<1e-6 and ue.valid(h.operator) and ue.valid(h.glove) then
+            local a,b,c,d=frame.position,prev.position,frame.rotation,prev.rotation
+            if math.abs(a.X-b.X)+math.abs(a.Y-b.Y)+math.abs(a.Z-b.Z)<1e-6
+                    and math.abs(c.Pitch-d.Pitch)+math.abs(c.Yaw-d.Yaw)+math.abs(c.Roll-d.Roll)<1e-6 then
+                return
+            end
+        end
+        h.frame,h.lastSwing,h.lastGrip=frame,swing,grip
         local q=orientation(frame.rotation)
         local function point(v) return toRig(add(frame.position,rotate(q,v))) end
         local function direction(v) return dirRig(rotate(q,v)) end
         local upper,lower,hand=h.bones.upperarm_r,h.bones.lowerarm_r,h.bones.hand_r
         local target=point(wristPoint)
-        local swing=motion and (motion.swing or math.sin(2*math.pi*motion.phase)*motion.weight) or 0
         local pole=toRig({X=0,Y=28+2*swing,Z=-30-2*swing})
         -- Transport the entire settled arm in the camera's rotating frame.
         -- Preserve the elbow plane while solving the two fixed bone lengths.
@@ -305,9 +361,29 @@ return function(ue)
         local targetPoints={};for finger,p in pairs(contacts) do targetPoints[finger]=point(p) end
         local padTargets={index=direction({X=0,Y=0,Z=-1}),middle=direction({X=-1,Y=0,Z=0}),
             ring=direction({X=-1,Y=0,Z=0}),pinky=direction({X=-.70710678,Y=-.70710678,Z=0})}
-        if not h.closed then h.closed=fit(h,handPose,targetPoints,padTargets) end
+        if not h.closed then
+            -- The first pose is always the neutral closed grip. Reuse the
+            -- fitted joint angles only for an identical reference skeleton.
+            local parts={}
+            for _,n in ipairs(h.order) do
+                local b=h.bones[n]
+                if b.arm then
+                    local p,r=b.ref.Translation,b.ref.Rotation
+                    parts[#parts+1]=table.concat({n,b.parent,p.X,p.Y,p.Z,r.X,r.Y,r.Z,r.W},',')
+                end
+            end
+            local key=table.concat(parts,';')
+            h.bindingKey=key
+            if fitted and fitted.key==key then
+                h.closed,h.hingeAngles=fitted.closed,fitted.angles
+            else
+                h.closed=fit(h,handPose,targetPoints,padTargets,preparing)
+                fitted={key=key,closed=h.closed,angles=h.hingeAngles}
+            end
+        end
         local locals={}
         grip=math.max(0,math.min(1,grip))
+        if preparing then return end
         for n,qc in pairs(h.closed) do locals[n]=blend(h.bones[n].localRotation,qc,grip) end
         local transforms=chainPose(h,handPose,locals)
         -- Pivot the thumb up the camera shoulder for Studio. During the
@@ -379,7 +455,7 @@ return function(ue)
         end
         h.pose=transforms
         if h.updateArm then
-            local ok,err=pcall(h.updateArm,transforms)
+            local ok,err=pcall(h.updateArm,transforms,grip,inspect,lift)
             if ok then return end
             h.restoreMesh(err)
         end

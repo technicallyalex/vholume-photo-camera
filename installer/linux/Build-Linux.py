@@ -27,11 +27,11 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--loader-bundle',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--version',default='1.1.2')
+    parser.add_argument('--version',default='1.1.3')
     args=parser.parse_args();assert re.fullmatch(r'\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?',args.version)
     root=Path(__file__).resolve().parents[2];mod=root/'ue4ss/Mods/VHOLUMEPhotoCamera'
     files=sorted(p for p in mod.rglob('*') if p.is_file() and '__pycache__' not in p.parts)
-    assert len(files)==126,len(files)
+    assert len(files)==132,len(files)
     assert all(not p.is_symlink() for p in files)
     prefix='ue4ss/Mods/VHOLUMEPhotoCamera/'
     entries={prefix+p.relative_to(mod).as_posix():p.read_bytes() for p in files}
@@ -65,10 +65,13 @@ def main():
     body,n=re.subn(r'(?m)^EXPECTED_MOD_FILES = \d+', 'EXPECTED_MOD_FILES = '+str(mod_count),body);assert n==1
     body,n=re.subn(r"(?m)^VERSION = '[^']+'", "VERSION = '"+args.version+"'",body);assert n==1
     source.write_bytes(body.encode('utf-8'))
-    loader_name='UE4SS_v3.0.1-1011-gb50986bd.zip'
-    with zipfile.ZipFile(args.loader_bundle) as old:loader=old.read(loader_name)
-    assert digest(loader)=='aa181789dc7226bcec94f13f054ff10477d7383321ffb98dbc3666a159b182a8'
-    guide=re.sub(r'(?m)^\*\*Version \S+', '**Version '+args.version,(root/'GUIDE.md').read_text())
+    loader_name='UE4SS_v4.0.0-83-gbe802251-PhotoCamera.zip'
+    import sys
+    sys.path.insert(0,str(root/'installer'))
+    from loader_bundle import build_loader
+    loader,_=build_loader(args.loader_bundle)
+    assert digest(loader)=='4a4d69f6f9e3c1c2329aa631c7da0df01a26eea7039aba54e1acb7a3ab0c927e'
+    guide=re.sub(r'(?m)^\*\*Version [^\s*]+', '**Version '+args.version,(root/'GUIDE.md').read_text(encoding='utf-8'))
     bundle={'install-linux.py':body.encode(),'Install Photo Camera.sh':(root/'installer/linux/Install Photo Camera.sh').read_bytes(),
         'README.md':(root/'LINUX.md').read_bytes(),'GUIDE.md':guide.encode(),
         'RELEASE-NOTES.md':(root/'RELEASE-NOTES.md').read_bytes(),payload_name:payload.read_bytes(),loader_name:loader}

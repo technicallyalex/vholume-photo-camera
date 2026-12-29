@@ -115,7 +115,7 @@ return function(scriptPath)
         if request then return "WAIT FOR THE FOLDER ACTION" end
         return persist(default) and "DEFAULT PHOTO FOLDER RESTORED" or "COULD NOT SAVE PHOTO FOLDER"
     end
-    function photos.prepare()
+    local function probeFolder()
         if prepared == selected then return true end
         -- Existing folders don't need a synchronous PowerShell startup.
         -- Probe once per destination. The helper can create a missing folder.
@@ -133,6 +133,30 @@ return function(scriptPath)
                 end
             end
         end
+    end
+    local function mkdirCommand()
+        if selected:match('^%a:/[%w%._ /%-]+/$') then
+            local path=selected:sub(1,-2):gsub('/','\\')
+            return 'mkdir "'..path..'" 2>nul'
+        end
+    end
+    local attempted
+    function photos.preflight()
+        -- The first Windows screenshot directory may not exist. Start
+        -- creating it during the lift. Only a path snapshot crosses to
+        -- the worker. The shutter still verifies the current destination.
+        if not ExecuteAsync or not selected or attempted==selected then return end
+        local create=mkdirCommand()
+        if not create then return end
+        attempted=selected
+        if not probeFolder() then pcall(ExecuteAsync,function() os.execute(create) end) end
+    end
+    function photos.prepare()
+        if probeFolder() then return true end
+        -- Avoid launching the folder picker runtime for ordinary local
+        -- paths. Only pass a restricted drive path to the Windows builtin.
+        local create=mkdirCommand()
+        if create and os.execute(create) and probeFolder() then return true end
         local launch = command("Prepare")
         if not launch or not os.execute(launch) then return false end
         prepared = selected

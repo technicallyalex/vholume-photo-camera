@@ -24,7 +24,7 @@ return function(ue, pose)
     end
 
     local function sample(shot, location, rotation)
-        ue.call(actorPath.."K2_SetActorLocationAndRotation",shot.actor,location,rotation,false,{},true)
+        ue.call(actorPath.."K2_SetActorLocationAndRotation",shot.actor,location,rotation,false,ue.discardHit(),true)
         ue.call(scenePath.."CaptureScene",shot.capture)
         if ue.valid(shot.rawCapture) then ue.call(scenePath.."CaptureScene",shot.rawCapture) end
         shot.samples = (shot.samples or 0) + 1

@@ -5,7 +5,12 @@ local expectedScale,imports,fontAtlas=2,0
 function lib:CreateRenderTarget2D(pc,w,h,format) assert(w==1024*expectedScale and h==576*expectedScale and format==2);return object() end
 function lib:ImportFileAsTexture2D() imports=imports+1;fontAtlas=object();return fontAtlas end
 function lib:ClearRenderTarget2D() end
-function lib:BeginDrawCanvasToRenderTarget(pc,target,a,b,c) assert(a==b and b==c);a.Canvas=object() end
+function lib:BeginDrawCanvasToRenderTarget(pc,target,a,b,c)
+    assert(a==b and b==c and next(a)==nil,'stale render target output')
+    assert(not target.lastContext or target.lastContext==a,'allocated another retained canvas output')
+    target.lastContext=a
+    a.Canvas=object()
+end
 function lib:EndDrawCanvasToRenderTarget() ended=ended+1 end
 function lib:ReleaseRenderTarget2D() released=released+1 end
 local ue={valid=function(o) return type(o)=='table' and o.valid end,load=function() return object() end,
@@ -55,12 +60,30 @@ renderer.tick(3.2)
 local quad=draws[#draws].args
 assert(quad[2].X==200 and quad[2].Y==400 and quad[3].X==40 and quad[3].Y==20,'sprite escaped the LCD cell clipping')
 assert(math.abs(quad[4].X-3/8)<1e-9 and math.abs(quad[4].Y-2/6)<1e-9 and quad[5].X==1/8,'sprite UV does not select its atlas cell')
+renderer.sprite(sprite,clip)
+local before=#draws
+proxy.call('/Script/UMG.Widget:SetRenderTranslation',sprite,{X=-40,Y=-20})
+renderer.tick(3.4)
+assert(#draws==before+1,'sprite-only update redrew static controls')
+proxy.call('/Script/UMG.Widget:SetRenderTranslation',sprite,{X=-20,Y=-20})
+proxy.call('/Script/UMG.Widget:SetVisibility',label,3)
+label:SetText('A'..string.char(240,159,147,183)..'B')
+renderer.tick(3.6)
+assert(renderer.lastFrame.glyphs==3,'unsupported Unicode must produce one fallback glyph')
 proxy.call('/Script/UMG.Widget:SetVisibility',widget,2)
 renderer.tick(4);assert(renderer.lastFrame.quads==0,'hidden menu still draws its background')
+local shared=dofile(scripts..'lcd_canvas.lua')(ue,object(),{width=1024,height=576,panelOwner=renderer})
+assert(shared.target==renderer.target and renderer.dirty and not renderer.drawnAt)
+shared.release();shared.release()
+assert(released==0 and renderer.target,'settings freed the carry target')
 renderer.release();renderer.release();assert(released==1)
 assert(not widget:IsValid())
 expectedScale=4
 local large=dofile(scripts..'lcd_canvas.lua')(ue,object(),{width=1024,height=576,pixelScale=4})
 assert(large.width==1024 and large.height==576 and large.pixelWidth==4096 and large.pixelHeight==2304)
-large.release();assert(released==2)
+expectedScale=2
+local small=dofile(scripts..'lcd_canvas.lua')(ue,object(),{width=1024,height=576,panelOwner=large})
+assert(small.target~=large.target and not small.borrowed,'wrong resolution borrowed')
+small.release();large.release();assert(released==3)
+print('PASS: matched panel handoff, invalidation, independent scaled targets and single release.')
 print('PASS: direct LCD render target, real Canvas draw calls, named out parameters, dirty updates, visibility and idempotent release.')

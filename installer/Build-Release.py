@@ -28,15 +28,15 @@ def archive(path, entries):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--loader-bundle', type=Path, required=True,
-                        help='An existing installer ZIP containing the tested UE4SS archive')
+                        help='Verified upstream UE4SS v4.0.0-83-gbe802251 ZIP')
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--version', default='1.1.2', help='Expected camera version banner')
+    parser.add_argument('--version', default='1.1.3', help='Expected camera version banner')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     mod = root / 'ue4ss/Mods/VHOLUMEPhotoCamera'
     files = sorted(p for p in mod.rglob('*') if p.is_file())
-    assert len(files) == 126, 'Unexpected release payload'
-    assert not any(p.is_symlink() or (p.suffix.lower() not in ('.lua', '.png', '.mp4', '.ps1', '.txt') and p.relative_to(mod).as_posix() != 'Tools/PhotoCameraDng.exe') for p in files)
+    assert len(files) == 132, 'Unexpected release payload'
+    assert not any(p.is_symlink() or (p.suffix.lower() not in ('.lua', '.png', '.tga', '.mp4', '.ps1', '.txt') and p.relative_to(mod).as_posix() != 'Tools/PhotoCameraDng.exe') for p in files)
     assert re.fullmatch(r'\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?', args.version)
     assert ('Photo Camera ' + args.version + ' ready') in (mod / 'Scripts/main.lua').read_text(encoding='utf-8')
     args.output.mkdir(parents=True, exist_ok=True)
@@ -46,6 +46,9 @@ def main():
         entries[name]=(root/name).read_bytes()
     for name in ('LinearDng.cs', 'Build.ps1', 'Build-Linux.sh', 'NativeDng.csproj', 'NATIVE-BUILD.json', 'LICENSE.txt', 'README.md'):
         entries['source/DNG/' + name] = (root / 'tools/dng' / name).read_bytes()
+    from loader_bundle import build_loader
+    loader, files_for_manual = build_loader(args.loader_bundle)
+    entries.update({'Loader/' + k: v for k, v in files_for_manual.items()})
     manual = args.output / 'VHOLUME-Photo-Camera.zip'
     archive(manual, entries)
 
@@ -57,13 +60,11 @@ def main():
     script, count = re.subn(r"(?m)^\$modHash = '[A-Fa-f0-9]{64}'",
                             lambda _: "$modHash = '" + digest(manual.read_bytes()) + "'", script)
     assert count == 1
-    loader_name = 'UE4SS_v3.0.1-1011-gb50986bd.zip'
-    with zipfile.ZipFile(args.loader_bundle) as source:
-        loader = source.read(loader_name)
+    loader_name = 'UE4SS_v4.0.0-83-gbe802251-PhotoCamera.zip'
     assert digest(loader) in script, 'Bundled UE4SS hash mismatch'
     script_path.write_bytes(script.encode('utf-8-sig'))
     installer_entries = {
-        'Install Photo Camera.cmd': (root / 'installer/Install Photo Camera.cmd').read_bytes(),
+        'Install Photo Camera.cmd': (root / 'installer/Install Photo Camera.cmd').read_text(encoding='ascii').replace('\n', '\r\n').encode('ascii'),
         'Install-Photo-Camera.ps1': script.encode('utf-8-sig'),
         loader_name: loader,
         manual.name: manual.read_bytes(),

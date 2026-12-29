@@ -1,24 +1,33 @@
 # VHOLUME Photo Camera Guide
 
-**Version 1.1.2** / Windows · Linux/Proton (experimental)
+**Version 1.1.3** / Windows · Experimental Linux/Proton build
 
-A complete camera controls overhaul introduces a dedicated controller layout and controls using modifier keys and the scroll wheel for focus, exposure, lenses, film looks, and framing. Shortcuts appear beside their settings in the viewfinder. See [Keyboard and mouse](#keyboard-and-mouse) and [Controller](#controller) for the layouts.
+This version prepares camera assets during level startup. Press **5** to equip the camera and **6** to open Camera Settings. A short pause is possible during first use. When saving DNG photos, wait for the queue to finish before quitting.
 
 ## Install and switch back
 
-On Windows, close VHOLUME. Extract the installer ZIP and run **Install Photo Camera.cmd**. It detects the Steam installation and moves any existing Photo Camera folder into a dated backup next to the UE4SS Mods folder.
+Photo Camera uses **experimental UE4SS 4.0.0-83-gbe802251** with the loader crash dump dialog disabled. Avoid standalone 4.0.0, which crashed during startup in testing. Close VHOLUME and back up your existing Win64 loader and camera before making changes. The game’s Win64 folder is under **VHOLUME/Binaries/Win64** in the Steam game folder. Keep your photos and files in **Saved** in place.
 
-For a manual install, back up the existing mod outside **Mods**. Copy **VHOLUMEPhotoCamera** from the manual ZIP's **ue4ss\Mods** into the game's **VHOLUME\Binaries\Win64\ue4ss\Mods**. This update replaces the existing Photo Camera mod.
+### Windows installer
 
-To switch back, close the game, move the current **VHOLUMEPhotoCamera** folder out of **Mods**, then move the dated backup into **Mods** and rename it **VHOLUMEPhotoCamera**. You can also reinstall any earlier build from its ZIP. The mod saves bindings in **VHOLUMEPhotoCamera.keys.controls-preview**. On first use it restores every keybind to its default while retaining exposure options and aim-scaling preferences. Previous binding profiles remain available for switching back. Later changes made in Keybinds save normally.
+Extract the Windows Installer ZIP and run **Install Photo Camera.cmd**. The installer detects Steam and saves the previous camera in **ue4ss/PhotoCamera-backup-…**. It upgrades the stock v1.1.2 loader when the previous camera and original loader settings are present and no other mod directories are installed. It backs up the old pair and settings under **ue4ss/PhotoCamera-loader-backup-…**. Reinstalling with the bundled pair keeps existing loader settings.
 
-For Linux/Proton, use `python3 install-linux.py` and the complete Steam launch option it prints. See [Linux setup](LINUX.md). Both installers preserve a previous mod as a dated backup.
+### Manual upgrade
+
+1. For a shared or customized loader, check that every mod supports this experimental version before proceeding. Keep a separate copy of your entire loader, including its settings and mods. Do not mix versions of the proxy and core DLLs.
+2. Move the old **ue4ss/Mods/VHOLUMEPhotoCamera** folder out of **Mods**. For an older loader, back up **dwmapi.dll**, **ue4ss/UE4SS.dll** and **ue4ss/UE4SS-settings.ini** outside the game. Preserve other mods and your key bindings.
+3. On Windows, copy the contents of **Loader** from the Manual ZIP into **Win64**, merging the **ue4ss** folder. Copy **ue4ss/Mods/VHOLUMEPhotoCamera** from the same ZIP into **Win64/ue4ss/Mods**. Compare customized settings with the new defaults before reapplying them.
+4. For Steam Proton, follow **LINUX.md** instead. If the installer stops for a customized loader, the matching four loader files are in the included UE4SS archive. After backup, extract that archive into **Win64**, then rerun the Linux installer to install the Proton-specific camera.
+
+### Restore a previous version
+
+Close VHOLUME. Move the new camera folder outside **Mods**. Restore the dated camera backup as **ue4ss/Mods/VHOLUMEPhotoCamera**. When rolling back a loader upgrade, restore **dwmapi.dll** to **Win64**, then **UE4SS.dll** and **UE4SS-settings.ini** to **Win64/ue4ss** from the matching loader backup. Restore the previous Steam launch option if you used Proton. Leave other mods and the game’s **Saved** folder intact.
 
 ## Optical finder
 
 Press **P** or **RB + Y** to rotate a rectangular frame. The camera turns grip-down for portrait shots and the rear display switches to a single column. In the viewfinder, the eyepiece pulls back briefly as the camera turns. Camera Settings stays level for reading. Close it to see the selected orientation. Square frames have no rotation control.
 
-Press **5** to carry the camera or put it away. **Right-click / LT** raises it through the eyepiece in 0.36 seconds or lowers it in 0.30 seconds. The shutter becomes available once the finder settles. **6 / Camera Settings** brings the rear LCD closer for mouse, keyboard or controller navigation. Press **6** again to return to the previous view, or use **Right-click / LT** to go straight to the finder.
+Press **5** to carry the camera or put it away. **Right-click / LT** raises it through the eyepiece in 0.36 seconds or lowers it in 0.30 seconds. The shutter becomes available once the finder settles. **6 / Camera Settings** brings the rear LCD closer for mouse, keyboard or controller navigation. Press **6** again to return to the previous view, or use **Right-click / LT** to go straight to the finder. See the [animation preview notes](ANIMATION-PREVIEW.md).
 
 The raised finder reserves space on both sides for camera readouts, including at 16:9. At 1920 x 1080, the 3:2 frame is 1380 x 920 pixels and the 16:9 frame is 1440 x 810 pixels. A thin exposure scale is centered above the image with an amber pointer. The recessed LCD shows mode, shutter, aperture, ISO, and lens, with segmented numerals and shaded glass. Focus lamps sit at the bottom-left beside the LCD. Film and aspect information stay in the left sidebar; focus distance, subject distance, focus controls, and the lens blur multiplier stay in the matching right sidebar. Small muted labels sit above larger values, with controls grouped separately.
 
@@ -60,7 +69,7 @@ Lowering the finder, opening Camera Settings, stowing, and pausing leave queued 
 
 The camera never changes the game window, resolution, fullscreen mode or saved video preferences. Old resolution presets and capture-method preferences are ignored; your PNG, EXR and DNG selection is retained. Change resolution in the game's own video settings when you want a different native capture size.
 
-Windows and Linux/Proton use this same capture path and retain all seven output selections and the eight-photo RAW save queue. In-game captures and shutdown are unverified on Proton for this release.
+Windows and Linux/Proton use this same capture path and retain all seven output selections and the eight-photo RAW save queue. The Windows build uses the current game resolution. The separate Linux/Proton build still needs in-game capture and shutdown testing.
 
 ## Exposure
 
@@ -127,7 +136,7 @@ The game's normal pause control still opens its menu. Photos use the selected Ca
 
 ## Compatibility and testing
 
-Photo Camera targets the Steam edition with UE4SS **3.0.1-1011-gb50986bd**. Close the game before updating. For a first check, press **5**, open **6**, select a lens, then right-click to raise the finder and left-click to shoot. Lower the finder to return to the camera. Check that your photo appears in the configured folder.
+Photo Camera targets the Steam edition with UE4SS **4.0.0-83-gbe802251 (experimental)**. Close the game before updating. For a first check, press **5**, open **6**, select a lens, then right-click to raise the finder and left-click to shoot. Lower the finder to return to the camera. Check that your photo appears in the configured folder.
 
 Physical controllers, Steam Input, sound and live Proton compatibility still need confirmation. A previously reported crash on level changes remains under investigation. Back up saves before testing.
 

@@ -1,5 +1,5 @@
 -- VH LCD Glyphs; derived from Roboto Condensed, SIL OFL 1.1. See OFL.txt.
-return {em=256,width=2048,height=4096,ascent=238,glyphs={
+return {em=256,width=2048,height=2048,ascent=238,glyphs={
 [32]={4,4,59,1,0,0,59.0000},
 [33]={71,4,65,185,0,-182,65.0000},
 [34]={144,4,82,192,0,-192,82.0000},

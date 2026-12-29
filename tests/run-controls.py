@@ -63,3 +63,5 @@ check(loadfile(state,str(root/'tests/viewmodel.lua').encode()) or pcall(state,0,
 check(loadfile(state,str(root/'tests/carry-motion.lua').encode()) or pcall(state,0,0,0))
 check(loadfile(state,str(root/'tests/camera-hands-studio.lua').encode()) or pcall(state,0,0,0))
 check(loadfile(state,str(root/'tests/lcd-canvas.lua').encode()) or pcall(state,0,0,0))
+check(loadfile(state,str(root/'tests/audio-startup.lua').encode()) or pcall(state,0,0,0))
+check(loadfile(state,str(root/'tests/dng-launch.lua').encode()) or pcall(state,0,0,0))

@@ -58,13 +58,16 @@ function image.exr(path)
         -- windows rather than seeking between the table and each scanline.
         local offsets=assert(file:read(chunks*8))
         local first=file:seek()
+        -- ZIP16 has a small number of widely spaced headers. Skip the
+        -- compressed pixels and avoid allocating a second image in Lua.
+        local windowSize=lines>=16 and 8 or 262144
         local start,window=0,""
         for i=1,chunks do
             local offset=string.unpack("<I8",offsets,(i-1)*8+1)
             assert(offset>=first and offset+8<length,"Truncated EXR offset")
             if offset<start or offset+8>start+#window then
                 start=assert(file:seek("set",offset))
-                window=assert(file:read(262144))
+                window=assert(file:read(windowSize))
             end
             local y,bytes=string.unpack("<i4I4",window,offset-start+1)
             assert(y>=0 and y<height and bytes>0 and offset+8+bytes<=length,"Truncated EXR data")

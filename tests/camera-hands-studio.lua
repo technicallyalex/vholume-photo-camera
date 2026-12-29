@@ -19,6 +19,8 @@ local function node(kind)
     end})
 end
 local ue={valid=function(n) return type(n)=='table' and rawget(n,'valid')==true end,object=node}
+local scratchHit={}
+function ue.discardHit() return scratchHit end
 ue.load=function(path)
     if path:match('SK_RobertSkinny') then return rig.asset end
     local o=node(path)
@@ -305,5 +307,26 @@ for _,portrait in ipairs({false,true}) do
 end
 local fallback=buildStudio(ue,node('controller'),rect,'assets/',binds,cards,nil,false,false,exposure,false,config)
 assert(not fallback.worldSurface and viewportAdds==adds+1);fallback.close()
+-- Advance the same registered-tick closures used by the live equip path.
+-- Cancellation must work before the meter or shortcuts have been built.
+for stages=0,2 do
+    local frame={width=1920,height=1080,x=285,y=90,w=1350,h=900,
+        unit=1,dpi=1.5,columns=3,rows=2,portrait=false}
+    local prep,initial={},viewportAdds
+    local hud=buildFinder(ue,node('controller'),frame,true,'assets/',binds,1,false,true,nil,prep)
+    assert(prep.widget==hud.widget and prep.work and not hud.setExposure)
+    for i=1,stages do prep.work=prep.work() end
+    if stages==2 then
+        assert(not prep.work and hud.setExposure and hud.setDial and hud.setFrameNumber)
+        hud.setFrameNumber(5)
+        hud.visible(true)
+    else
+        assert(prep.work and not hud.setDial)
+    end
+    assert(viewportAdds==initial+1,'staged HUD duplicated viewport widget')
+    hud.close()
+    assert(calls[#calls].fn=='RemoveFromParent' and calls[#calls].receiver==prep.widget)
+end
+print('PASS: finder stages, cancellation, single viewport owner and complete handoff.')
 StaticConstructObject,FText,utf8=oldConstruct,oldText,oldUtf8
 print('PASS: main, output, exposure and keybind Studio pages render without viewport overlays; focus retained; native photo dimensions and fallback preserved.')

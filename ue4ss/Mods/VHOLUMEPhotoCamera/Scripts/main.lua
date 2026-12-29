@@ -13,20 +13,13 @@ local meter
 local motion
 local viewmodel
 local scriptPath = assert(debug.getinfo(1, "S").source:match("^@(.+[\\/])"))
-local buildFinder = dofile(scriptPath .. "finder.lua")
-local finderLayout = dofile(scriptPath .. "finder_layout.lua")
-local buildStudio = dofile(scriptPath .. "studio_ui.lua")
-local film = dofile(scriptPath .. "film.lua")
-local exposure = dofile(scriptPath .. "exposure.lua")
+local buildFinder, finderLayout, buildStudio, film, exposure
 local settings = { stock=1, frame=1, pose=1, reticle=1 }
 local reticles = { "Optical", "Square", "Circle", "None" }
 local studioCards = { "photos", "lens", "film", "frame", "exposure", "subjects" }
 local lensCard, frameCard, exposureCard = 2, 4, 5
 local assetPath = scriptPath .. "../Assets/"
-local photos = dofile(scriptPath .. "photo_folder.lua")(scriptPath)
-local captureConfig = dofile(scriptPath .. "capture_settings.lua")()
-local imageFile = dofile(scriptPath .. "image_file.lua")
-local rawOutput = dofile(scriptPath .. "dng.lua")(scriptPath, function(message) print("[VHOLUME DNG] "..tostring(message).."\n") end)
+local photos, captureConfig, imageFile, rawOutput
 
 local function log(message)
     print("[VHOLUME Photo] " .. tostring(message) .. "\n")
@@ -71,11 +64,130 @@ local function load(path)
 end
 
 local ue = { valid = valid, object = object, call = call, load = load }
-local binds = dofile(scriptPath .. "bindings.lua")(ue, log, exposure)
-local cameraInput = dofile(scriptPath .. "camera_input.lua")(ue,binds)
-local pad = dofile(scriptPath .. "gamepad.lua")(ue, binds)
+-- UE4SS b50986bd keeps a registry reference to every output table.
+-- Only synchronous transforms with sweep disabled may share this storage.
+-- Clear returned fields before reuse so the loader never writes weak
+-- object references from a previous transform back into the next call.
+local discardedHit = {}
+function ue.discardHit()
+    for key in pairs(discardedHit) do discardedHit[key] = nil end
+    return discardedHit
+end
+
+-- Imported textures are transient UObjects. A Lua reference alone does not
+-- keep them alive, and a recycled address may pass IsValid. A meshless
+-- component owns a bounded set of material slots for the lifetime of this world only.
+local preloadFiles={'Fonts/LCDGlyphs.png','Camera/Metal012.png','Camera/Metal029.png',
+    'Camera/Leather037.png','Camera/arm-albedo.png','Studio/folder.png'}
+-- Separate first shader/material setup from the largest (glyph) import.
+-- The small HUD assets otherwise decode together on the first finder frame.
+local warmSlots={1,0,2,3,4,5}
+local hudSlots={}
+for _,file in ipairs({"Controls/finder-lcd","Controls/finder-digits","Controls/finder-pointer",
+        "Studio/focus-near","Studio/focus-aligned","Studio/focus-far","Controls/reticle-optical"}) do
+    local slot=#preloadFiles
+    hudSlots[file]=slot
+    preloadFiles[slot+1]=file..".png"
+    warmSlots[#warmSlots+1]=slot
+end
+local textures = {}
+function ue.finderTexture(pc,name)
+    local slot=hudSlots[name]
+    if slot then return ue.texture(pc,assetPath..preloadFiles[slot+1],slot) end
+end
+function ue.texture(pc,path,slot)
+    local entry = textures[slot]
+    if entry and entry.path == path and valid(entry.texture)
+            and entry.texture:GetFullName() == entry.name and valid(textures.owner) then
+        return entry.texture
+    end
+    if not valid(textures.owner) then
+        local identity={Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}}
+        local owner=call('/Script/Engine.Actor:AddComponentByClass',pc,
+            object('/Script/Engine.StaticMeshComponent'),true,identity,false)
+        assert(valid(owner),'Cannot retain camera textures')
+        textures={owner=owner,pc=pc}
+        entry=nil
+    end
+    -- Use the lossless, predecoded variant for the six common textures.
+    -- Preserve the PNG path for modders and older payloads.
+    local library=object('/Script/Engine.Default__KismetRenderingLibrary')
+    local texture
+    if slot<6 and preloadFiles[slot+1] and path==assetPath..preloadFiles[slot+1] then
+        local fast=path:sub(1,-5)..'.tga'
+        local file=io.open(fast,'rb')
+        if file then
+            file:close()
+            texture=library:ImportFileAsTexture2D(pc,fast)
+        end
+    end
+    if not valid(texture) then texture=object('/Script/Engine.Default__KismetRenderingLibrary'):ImportFileAsTexture2D(pc,path) end
+    assert(valid(texture),'Missing camera texture '..path)
+    local material=entry and entry.material
+    if not valid(material) then
+        local shader=load('/Engine/EngineMaterials/Widget3DPassThrough_Opaque.Widget3DPassThrough_Opaque')
+        material=call('/Script/Engine.PrimitiveComponent:CreateDynamicMaterialInstance',
+            textures.owner,slot,shader,FName('PhotoTexture'..slot))
+    end
+    assert(valid(material),'Cannot bind camera texture')
+    call('/Script/Engine.MaterialInstanceDynamic:SetTextureParameterValue',material,FName('SlateUI'),texture)
+    textures[slot]={path=path,texture=texture,name=texture:GetFullName(),material=material}
+    return texture
+end
+-- Limit startup to one import or one preparation step per game tick.
+-- Early equips share this queue rather than decoding every texture at once.
+local warmIndex=1
+-- The first Canvas draw can stall the render thread even when the Lua
+-- callback has finished. Exercise the LCD draw path once during loading.
+local canvasWarmed=false
+local function primeCanvas(pc)
+    local library=object('/Script/Engine.Default__KismetRenderingLibrary')
+    local target=library:CreateRenderTarget2D(pc,8,8,2,{R=0,G=0,B=0,A=1},false,false)
+    assert(valid(target),'LCD warmup target unavailable')
+    local context={}
+    local ok,why=pcall(function()
+        library:ClearRenderTarget2D(pc,target,{R=0,G=0,B=0,A=1})
+        library:BeginDrawCanvasToRenderTarget(pc,target,context,context,context)
+        call('/Script/Engine.Canvas:K2_DrawTexture',context.Canvas,textures[0].texture,
+            {X=0,Y=0},{X=8,Y=8},{X=0,Y=0},{X=1,Y=1},{R=1,G=1,B=1,A=1},2,0,{X=0,Y=0})
+    end)
+    if valid(context.Canvas) then
+        local closed,err=pcall(function() library:EndDrawCanvasToRenderTarget(pc,context) end)
+        if not closed then ok,why=false,err end
+    end
+    library:ReleaseRenderTarget2D(target)
+    if not ok then error(why) end
+end
+local function warmCamera(pc)
+    if not warmIndex or not valid(pc) then return end
+    local pawn=gameplay():GetPlayerPawn(pc,0)
+    if not valid(pawn) then return end
+    if warmIndex==1 and not valid(call('/Script/Engine.Actor:GetComponentByClass',pawn,
+            object('/Script/Engine.CharacterMovementComponent'))) then
+        warmIndex=nil
+        return
+    end
+    if warmIndex==3 and not canvasWarmed and textures[0] and valid(textures[0].texture) then
+        canvasWarmed=true
+        local ok,reason=pcall(primeCanvas,pc)
+        if not ok then log('Deferred LCD draw: '..tostring(reason)) end
+        return
+    end
+    local slot=warmSlots[warmIndex]
+    if slot then
+        local ok,reason=pcall(ue.texture,pc,assetPath..preloadFiles[slot+1],slot)
+        warmIndex=warmIndex+1
+        if not ok then log('Deferred camera texture: '..tostring(reason)) end
+        return
+    end
+    local ok,done=pcall(viewmodel.prepare,pawn)
+    if not ok then log("Deferred viewmodel preparation: "..tostring(done)) end
+    if not ok or done then warmIndex=nil end
+end
+
+local binds, cameraInput, pad
 local bindingsLoaded
-local audio = dofile(scriptPath .. "audio.lua")(ue, assetPath, log)
+local audio
 local lensTransition = .19
 
 local function localPlayer()
@@ -183,7 +295,12 @@ local function present(active, effect, message, direction)
     if effect=="equip" or effect=="raise" or effect=="lower" or effect=="stow" then
         active.presentationMotion = {effect=effect,time=now}
         viewmodel.play(active,effect,now)
-        viewmodel.tick(active,now,pending~=nil and not (pending.readyToSave or pending.saved))
+        -- Raising starts from the current carry pose. The normal tick has
+        -- already drawn it. A second skin/scene update here would repeat
+        -- the same pose on the frame that constructs the full finder HUD.
+        if effect~="raise" then
+            viewmodel.tick(active,now,pending~=nil and not (pending.readyToSave or pending.saved))
+        end
         assert(not active.viewmodelFailed, "Camera presentation lost during view change")
     end
     active.lastEffect = effect
@@ -259,7 +376,32 @@ local function tickLens(active, now)
     if t == 1 then active.lensMotion = nil end
 end
 
+local function discardHud(active)
+    local prep=active.preparedHud
+    active.preparedHud=nil
+    if not prep then return end
+    if prep.ui then prep.ui.close()
+    elseif valid(prep.widget) then call("/Script/UMG.Widget:RemoveFromParent",prep.widget) end
+end
+
+local function advanceHud(active)
+    local prep=active.preparedHud
+    if not prep then
+        local rect=active.rect
+        prep={rect=rect,controller=active.controller,reticle=settings.reticle,grid=exposure.grid}
+        active.preparedHud=prep
+        prep.ui=buildFinder(ue,active.pc,rect,true,assetPath,binds,
+            prep.reticle,prep.controller,prep.grid,nil,prep)
+    elseif prep.work then
+        -- UE4SS must execute reflected calls on the registered Lua state.
+        -- Advance an explicit stage on the game tick, never a coroutine.
+        prep.work=prep.work()
+    end
+    return not prep.work
+end
+
 local function removeOverlay(active)
+    discardHud(active)
     if active.carryUI and not active.raised then
         active.carryUI.close()
         active.carryUI=nil
@@ -271,7 +413,18 @@ local function removeOverlay(active)
     active.ui = nil
 end
 
-local function rebuildOverlay(active, rect, controlsOnly)
+local function buildOverlay(active, rect)
+    local prep=active.preparedHud
+    local ready
+    if active.raised and prep and not prep.work and prep.ui and valid(prep.widget)
+            and rect.width==prep.rect.width and rect.height==prep.rect.height
+            and rect.dpi==prep.rect.dpi and rect.portrait==prep.rect.portrait
+            and rect.columns==prep.rect.columns and rect.rows==prep.rect.rows
+            and active.controller==prep.controller and settings.reticle==prep.reticle
+            and exposure.grid==prep.grid then
+        ready=prep.ui
+        active.preparedHud=nil
+    end
     -- Keep the last LCD frame on the physical camera through the lift.
     if active.raised and active.ui and active.ui.worldSurface then
         active.carryUI,active.ui=active.ui,nil
@@ -282,8 +435,12 @@ local function rebuildOverlay(active, rect, controlsOnly)
     if not active.raised then
         surface = assert(viewmodel.screenLayout(active,rect.columns<rect.rows), "Camera LCD is unavailable")
     end
-    active.ui = buildFinder(ue, active.pc, rect, active.raised, assetPath, binds, settings.reticle, active.controller, exposure.grid,surface)
-    if surface and not active.studio then
+    active.ui = ready or buildFinder(ue, active.pc, rect, active.raised, assetPath, binds, settings.reticle, active.controller, exposure.grid,surface)
+end
+
+local function bindOverlay(active, controlsOnly)
+    local rect = active.rect
+    if not active.raised and not active.studio then
         assert(viewmodel.attachMenu(active,active.ui,rect,gameplay():GetRealTimeSeconds(active.pc)),
             "Cannot bind the carry LCD")
     end
@@ -301,6 +458,11 @@ local function rebuildOverlay(active, rect, controlsOnly)
     end
     updateLabels(active)
     active.ui.visible(not active.studio and not active.menuOpen)
+end
+
+local function rebuildOverlay(active, rect, controlsOnly)
+    buildOverlay(active, rect)
+    bindOverlay(active, controlsOnly)
 end
 
 local function solo(pc)
@@ -344,16 +506,17 @@ local function cameraPose(active)
     return position, { Pitch = rotation.Pitch, Yaw = rotation.Yaw, Roll = 0 }
 end
 
-optics = dofile(scriptPath .. "optics.lua")(ue, system, cameraPose, updateFocusLabels, binds, exposure)
-subjects = dofile(scriptPath .. "subjects.lua")(ue, system, cameraPose, log)
-meter = dofile(scriptPath .. "meter.lua")(ue, cameraPose, log, exposure.sceneCalibrationEV)
-motion = dofile(scriptPath .. "motion.lua")(ue, cameraPose)
-viewmodel = dofile(scriptPath .. "viewmodel.lua")(ue, cameraPose, log)
-
 local function trackCamera(active)
     local location, rotation = cameraPose(active)
+    local last = active.lastTracked
+    if last and last.X == location.X and last.Y == location.Y and last.Z == location.Z
+            and last.Pitch == rotation.Pitch and last.Yaw == rotation.Yaw then return end
     call("/Script/Engine.Actor:K2_SetActorLocationAndRotation",
-        active.camera, location, rotation, false, {}, true)
+        active.camera, location, rotation, false, ue.discardHit(), true)
+    last = last or {}
+    last.X, last.Y, last.Z = location.X, location.Y, location.Z
+    last.Pitch, last.Yaw = rotation.Pitch, rotation.Yaw
+    active.lastTracked = last
 end
 
 local function hideLocalBody(active)
@@ -445,6 +608,8 @@ local function buildOptions(active, rect)
         active.studio.close()
     end
     local surface = assert(viewmodel.screenLayout(active), "Camera Settings LCD is unavailable")
+    local carry=active.carryUI or active.ui
+    surface.panelOwner=carry and carry.renderer
     active.studio = buildStudio(ue,active.pc,rect,assetPath,binds,studioCards,active.keyPage,active.raised,
         active.exposurePage, exposure, active.outputPage, captureConfig,surface)
     assert(viewmodel.attachStudio(active,active.studio,rect,gameplay():GetRealTimeSeconds(active.pc)),
@@ -481,6 +646,7 @@ local function closeStudio(active, restoreControls)
 end
 
 local function showStudio(active)
+    discardHud(active)
     optics.releaseCarry(active)
     cameraInput.disable()
     if active.placing then subjects.cancel(active); updateLabels(active) end
@@ -612,11 +778,34 @@ local function equip(pc, pawn, controller, openStudio)
     end
     state = { pc = pc, pawn = pawn, firstPerson = firstPerson, movement = movement, raised = false,
         menuOpen = false, stock = settings.stock, controller = controller, tickCameraBody = tickCameraBody }
-    rebuildOverlay(state, gate(pc))
-    updateWalk(state)
-    present(state, "equip")
-    if openStudio then showStudio(state) end
-    log("Equipped at " .. lenses[lensIndex] .. " mm.")
+    state.assembling = "body"
+    state.openSettings = openStudio
+end
+
+-- Keep the partial actor under normal stow/map cleanup. No component or
+-- widget is cached on a timer, and only a finished camera becomes visible.
+local function advanceEquip(active)
+    if active.assembling == "body" then
+        if warmIndex then return end
+        if viewmodel.buildStep(active) then active.assembling = "screen" end
+    elseif active.assembling == "hud" then
+        active.tickCameraBody(active,gameplay():GetRealTimeSeconds(active.pc),false)
+        if active.openSettings then
+            discardHud(active)
+            active.assembling=nil
+        elseif advanceHud(active) then active.assembling=nil end
+    elseif active.assembling == "screen" then
+        buildOverlay(active,gate(active.pc))
+        active.assembling = "attach"
+    else
+        bindOverlay(active)
+        viewmodel.reveal(active)
+        updateWalk(active)
+        present(active, "equip")
+        active.assembling = nil
+        if not active.openSettings then active.assembling="hud" end
+        log("Equipped at " .. lenses[lensIndex] .. " mm.")
+    end
 end
 
 raiseOrLower=function()
@@ -647,6 +836,7 @@ raiseOrLower=function()
             assert(valid(active.lens), "Photo camera is missing its lens component")
             call("/Script/Engine.CameraComponent:SetConstraintAspectRatio", active.lens, true)
         end
+        if photos.preflight then photos.preflight() end
         active.raised = true
         active.liftingFinder=true
         trackCamera(active)
@@ -820,7 +1010,7 @@ local function publishShot(shot,now)
     end
     local metadata=io.open(shot.base..".json","wb")
     if metadata then
-        metadata:write(string.format('{"build":"1.1.2","width":%d,"height":%d,"focalLengthMm":%d,"iso":%d,"aperture":%.3f,"shutterSeconds":%.9f,"film":"%s","formats":"%s","hdr":"linear HDR, no film simulation or grain","method":"%s"}\n',
+        metadata:write(string.format('{"build":"1.1.3","width":%d,"height":%d,"focalLengthMm":%d,"iso":%d,"aperture":%.3f,"shutterSeconds":%.9f,"film":"%s","formats":"%s","hdr":"linear HDR, no film simulation or grain","method":"%s"}\n',
             shot.width,shot.height,shot.focalLength,shot.iso,shot.aperture,shot.shutterSeconds,
             shot.film,shot.formatName,shot.method))
         metadata:close()
@@ -977,11 +1167,11 @@ end
 local equipBindings = { binding("equip") }
 local studioKey = binding("studio")
 local placementKey = binding("placeStart")
-local tabKey = { key=binds.raw("Tab") }
+local tabKey = {}
 local studioInputs = {
     left=binding("menuLeft"), right=binding("menuRight"), up=binding("menuNext"), down=binding("menuPrev"),
     select=binding("menuSelect"), finder=binding("finder"),
-    click={key=binds.raw("LeftMouseButton")}, enter={key=binds.raw("Enter")},
+    click={}, enter={},
     portrait=binding("frame"), lensPrev=binding("lensPrev"), lensNext=binding("lensNext"),
 }
 local function undoSubject()
@@ -1474,13 +1664,19 @@ local function loadPhotoSettings(saved)
 end
 
 local function pollPhotoJobs(pc)
-    rawOutput.poll()
-    local now=valid(pc) and gameplay():GetRealTimeSeconds(pc) or 0
-    for _,shot in ipairs(rawOutput.shots()) do tickMotion(shot,now) end
-    if photoSaving(pending) then tickMotion(pending,now) end
+    if warmIndex and (not state or state.assembling) then warmCamera(pc) end
+    local busy=rawOutput.busy()
+    if busy or photoSaving(pending) then
+        local now=valid(pc) and gameplay():GetRealTimeSeconds(pc) or 0
+        if busy then
+            rawOutput.poll()
+            for _,shot in ipairs(rawOutput.shots()) do tickMotion(shot,now) end
+        end
+        if photoSaving(pending) then tickMotion(pending,now) end
+    end
     if state then
         local count=rawOutput.count();local label=""
-        local first=rawOutput.shots()[1]
+        local first=count>0 and rawOutput.shots()[1]
         if first then
             local status,progress=rawOutput.status(first)
             label=string.format("SAVING DNG  %d%%  /  %d IN QUEUE",status=="queued" and 0 or tonumber(progress) or 0,count)
@@ -1491,33 +1687,148 @@ local function pollPhotoJobs(pc)
     return photos.poll()
 end
 
+-- Module factories also parse nested Lua files. Run one stage per tick on
+-- the game thread, dropping all closures once initialization completes.
+local mediaDeadline
+local startupFiles={}
+local startup = {
+    function()
+        exposure = dofile(scriptPath .. "exposure.lua")
+        binds = dofile(scriptPath .. "bindings.lua")(ue, log, exposure)
+    end,
+    function() pad = dofile(scriptPath .. "gamepad.lua")(ue, binds) end,
+    -- A cold finder import includes six other scripts. Split those
+    -- reads across ticks so they do not compete with each other.
+    function() startupFiles.controls=dofile(scriptPath.."controls.lua") end,
+    function() startupFiles.animation=dofile(scriptPath.."animation.lua") end,
+    function() startupFiles.hud=dofile(scriptPath.."finder_hud.lua") end,
+    function() startupFiles.lcd=dofile(scriptPath.."camera_lcd.lua") end,
+    function() startupFiles.canvas=dofile(scriptPath.."lcd_canvas.lua") end,
+    function()
+        buildFinder=assert(loadfile(scriptPath.."finder.lua"))(startupFiles)
+        startupFiles=nil
+    end,
+    function() finderLayout = dofile(scriptPath .. "finder_layout.lua") end,
+    function() buildStudio = dofile(scriptPath .. "studio_ui.lua") end,
+    function() film = dofile(scriptPath .. "film.lua") end,
+    function() photos = dofile(scriptPath .. "photo_folder.lua")(scriptPath) end,
+    function() captureConfig = dofile(scriptPath .. "capture_settings.lua")() end,
+    function() imageFile = dofile(scriptPath .. "image_file.lua") end,
+    function() rawOutput = dofile(scriptPath .. "dng.lua")(scriptPath, function(message) print("[VHOLUME DNG] "..tostring(message).."\n") end) end,
+    function() cameraInput = dofile(scriptPath .. "camera_input.lua")(ue,binds) end,
+    function() audio = dofile(scriptPath .. "audio.lua")(ue, assetPath, log) end,
+    function()
+        audio.prepare(localPlayer())
+        -- Media startup finishes on a later engine tick. Budget up to
+        -- 60 ms before more Lua file loads. Keep polling
+        -- the controls, including during a mid-level script reload.
+        mediaDeadline=os.clock()+.06
+    end,
+    function() optics = dofile(scriptPath .. "optics.lua")(ue, system, cameraPose, updateFocusLabels, binds, exposure) end,
+    function() subjects = dofile(scriptPath .. "subjects.lua")(ue, system, cameraPose, log) end,
+    function() meter = dofile(scriptPath .. "meter.lua")(ue, cameraPose, log, exposure.sceneCalibrationEV) end,
+    function() motion = dofile(scriptPath .. "motion.lua")(ue, cameraPose) end,
+    function() startupFiles={hands=dofile(scriptPath.."hands.lua")} end,
+    function() startupFiles.carry=dofile(scriptPath.."carry_motion.lua") end,
+    function() startupFiles.screen=dofile(scriptPath.."studio_screen.lua") end,
+    function() startupFiles.live=dofile(scriptPath.."live_finder.lua") end,
+    function()
+        viewmodel = dofile(scriptPath .. "viewmodel.lua")(ue, cameraPose, log, startupFiles)
+        startupFiles=nil
+    end,
+    function()
+        audio.finishPreparation()
+        tabKey.key=binds.raw("Tab")
+        studioInputs.click.key=binds.raw("LeftMouseButton")
+        studioInputs.enter.key=binds.raw("Enter")
+        log("Photo Camera 1.1.3 ready. Press 5 for camera mode or 6 for Camera Settings.")
+    end,
+}
+local earlyAction, earlyBindingsLoaded
+local function readEarlyInput()
+    -- Queue intent only. Never retain a player or input object across travel.
+    local pc=localPlayer()
+    if not valid(pc) then return end
+    if not earlyBindingsLoaded then
+        binds.load(system():GetProjectSavedDirectory():ToString())
+        earlyBindingsLoaded=true
+    end
+    local key=justPressed(equipBindings[1],pc)
+    local options=justPressed(studioKey,pc)
+    if pad then pad.poll(pc,gameplay():GetRealTimeSeconds(pc)) end
+    local controller=pad and (pad.pressed.view or pad.pressed.y)
+    if (key or options or controller) and not stockMenuOpen(pc) then
+        if earlyAction then earlyAction=nil
+        else earlyAction=key and "camera" or options and "settings" or "controller" end
+    end
+end
+
+local function cameraShortcuts(pc)
+    local toggle, padEquip = pad.pressed.view, pad.pressed.view
+    for _, input in ipairs(equipBindings) do
+        if justPressed(input, pc) then toggle, padEquip = true, false end
+    end
+    local keyboardOptions = justPressed(studioKey,pc)
+    local options = keyboardOptions or (pad.pressed.y and (state and state.studio or not pad.layer()))
+    if earlyAction then
+        if not toggle and not options then
+            padEquip = earlyAction=="controller"
+            toggle = padEquip or earlyAction=="camera"
+            keyboardOptions = earlyAction=="settings"
+            options = keyboardOptions
+        end
+        earlyAction=nil
+    end
+    return toggle,padEquip,keyboardOptions,options
+end
+
+local function pollFrame(pc)
+    if not bindingsLoaded and valid(pc) then
+        local saved = system():GetProjectSavedDirectory():ToString()
+        binds.load(saved)
+        loadPhotoSettings(saved)
+        bindingsLoaded = true
+    end
+    if bindingsLoaded then
+        local message = pollPhotoJobs(pc)
+        if message then
+            if state and state.studio then refreshStudio(state); state.studio.notice(message)
+            else log(message) end
+        end
+    end
+    local now = valid(pc) and gameplay():GetRealTimeSeconds(pc) or 0
+    pad.poll(valid(pc) and pc or nil,now)
+    if valid(pc) then
+        binds.beginFrame(pc,state and state.raised and not state.studio and not state.menuOpen and not state.placing)
+    end
+    return now
+end
+
 local function tick()
+    if startup then
+        if startup.failed then return end
+        if mediaDeadline and os.clock()<mediaDeadline then
+            guarded(readEarlyInput)
+            return
+        end
+        mediaDeadline=nil
+        local ok,err=pcall(table.remove(startup,1))
+        if not ok then
+            if audio then audio.finishPreparation() end
+            log("Camera initialization failed: "..tostring(err))
+            startup={failed=true}
+            return
+        end
+        -- An input failure while the controller is spawning must not
+        -- disable the camera. Normal polling retries after initialization.
+        guarded(readEarlyInput)
+        if #startup==0 then startup=nil end
+        return
+    end
     guarded(function()
         local pc = localPlayer()
-        if not bindingsLoaded and valid(pc) then
-            local saved = system():GetProjectSavedDirectory():ToString()
-            binds.load(saved)
-            loadPhotoSettings(saved)
-            bindingsLoaded = true
-        end
-        if bindingsLoaded then
-            local message = pollPhotoJobs(pc)
-            if message then
-                if state and state.studio then refreshStudio(state); state.studio.notice(message)
-                else log(message) end
-            end
-        end
-        local now = valid(pc) and gameplay():GetRealTimeSeconds(pc) or 0
-        pad.poll(valid(pc) and pc or nil,now)
-        if valid(pc) then
-            binds.beginFrame(pc,state and state.raised and not state.studio and not state.menuOpen and not state.placing)
-        end
-        local toggle, padEquip = pad.pressed.view, pad.pressed.view
-        for _, input in ipairs(equipBindings) do
-            if justPressed(input, pc) then toggle, padEquip = true, false end
-        end
-        local keyboardOptions = justPressed(studioKey,pc)
-        local options = keyboardOptions or (pad.pressed.y and (state and state.studio or not pad.layer()))
+        local now=pollFrame(pc)
+        local toggle,padEquip,keyboardOptions,options = cameraShortcuts(pc)
         if not state and not toggle and not options then return end
         local menuOpen = stockMenuOpen(pc)
         if not state and menuOpen then return end
@@ -1526,6 +1837,31 @@ local function tick()
         if state and (address(pc) ~= address(state.pc) or address(pawn) ~= address(state.pawn)) then
             stow()
             return
+        end
+        if state and state.assembling then
+            if toggle or menuOpen then stow(); return end
+            if options then state.openSettings = not state.openSettings end
+            if justPressed(cameraBindings[1],pc) or pad.pressed.lt then state.openFinder = not state.openFinder end
+            advanceEquip(state)
+            return
+        end
+        if state and (state.openSettings or state.openFinder) then
+            -- Only a finder press buffered during construction takes this
+            -- path. Start the visible camera motion and its first live feed
+            -- before asking UMG to build the full-screen finder.
+            if state.openFinder and not state.openSettings and not (toggle or menuOpen or options)
+                    and state.viewmodel and not state.viewmodel.visible and not pending
+                    and state.presentationMotion and now-state.presentationMotion.time<.05 then
+                if justPressed(cameraBindings[1],pc) or pad.pressed.lt then state.openFinder=nil end
+                state.tickCameraBody(state,now,false)
+                return
+            end
+            local settingsWanted=state.openSettings
+            state.openSettings,state.openFinder=nil,nil
+            if not toggle and not menuOpen and not options then
+                if settingsWanted then showStudio(state) else raiseOrLower() end
+                return
+            end
         end
         if state and state.stowAt and now >= state.stowAt then
             stow()
@@ -1629,10 +1965,17 @@ local function tick()
                 input.pressed = false
                 if state then justPressed(input, pc) end
             end
+            if state and state.assembling then
+                state.openSettings = state.openSettings or options
+                state.openFinder = cameraBindings[1].pressed or pad.pressed.lt
+                advanceEquip(state)
+                return
+            end
             if padEquip then return end
         end
         if options and not state then
             equip(pc,pawn,not keyboardOptions,true)
+            if state then advanceEquip(state) end
             for _, input in pairs(studioInputs) do justPressed(input,pc) end
             return
         end
@@ -1712,6 +2055,14 @@ RegisterLoadMapPreHook(function()
         releaseMotion(shot)
     end
     if state then stow(true) end
+    if valid(textures.owner) and valid(textures.pc) then
+        pcall(call,'/Script/Engine.ActorComponent:K2_DestroyComponent',textures.owner,textures.pc)
+    end
+    textures={}
+    if audio then audio.finishPreparation() end
+    earlyAction=nil
+    warmIndex=1
+    if viewmodel then viewmodel.cancelPreparation() end
 end)
 
 if LoopInGameThreadAfterFrames then
@@ -1719,5 +2070,3 @@ if LoopInGameThreadAfterFrames then
 else
     LoopInGameThreadWithDelay(1, tick)
 end
-
-log("Photo Camera 1.1.2 ready. Press 5 for camera mode or 6 for Camera Settings.")

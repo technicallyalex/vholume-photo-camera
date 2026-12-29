@@ -21,5 +21,17 @@ assert(photos.poll()=='COULD NOT OPEN PHOTO FOLDER','Unresponsive helper did not
 assert(photos.choose()=='CHOOSE A PHOTO FOLDER')
 write(fixture..'/VHOLUMEPhotoCamera.output-folder.choose-1013-4','CANCELLED')
 assert(photos.poll()=='PHOTO FOLDER UNCHANGED')
+local async,open=ExecuteAsync,io.open
+local queued
+ExecuteAsync=function(fn) assert(not queued);queued=fn end
+io.open=function() return nil end
+local before=#launched
+photos.preflight()
+photos.preflight()
+assert(queued and #launched==before,"Folder creation blocked the lift")
+queued()
+assert(#launched==before+1 and launched[#launched]:match('^mkdir ".*Screenshots\\Windows"'))
+assert(not photos.prepare() or #launched>before+1,"Async attempt incorrectly marked the path writable")
+ExecuteAsync,io.open=async,open
 os.execute,os.time=execute,time
 print('PASS: folder actions wait for acknowledgment; error/timeout feedback; duplicate launch blocking; chooser cancellation.')

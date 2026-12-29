@@ -5,10 +5,10 @@ $ErrorActionPreference = 'Stop'
 $modName = 'VHOLUMEPhotoCamera'
 $exeName = 'VHOLUME-Win64-Shipping.exe'
 $modZip = Join-Path $PSScriptRoot 'VHOLUME-Photo-Camera.zip'
-$loaderZip = Join-Path $PSScriptRoot 'UE4SS_v3.0.1-1011-gb50986bd.zip'
-$modHash = '48238BC408C5351697EF66C5EB7D7AA64A5B3551159DE0953E9D0CE36D0935B8'
-$loaderHash = 'AA181789DC7226BCEC94F13F054FF10477D7383321FFB98DBC3666A159B182A8'
-$loaderDllHash = '2AD348BF2025BD26B2AA63B478D9813AFBD4E656C9BCFB3FDF6752C4D285F298'
+$loaderZip = Join-Path $PSScriptRoot 'UE4SS_v4.0.0-83-gbe802251-PhotoCamera.zip'
+$modHash = '0A67CCC7E7535E0FE07B7A813F4CA585E83E448BD40F8EAA1BD45BE849CA6C7C'
+$loaderHash = '4A4D69F6F9E3C1C2329AA631C7DA0DF01A26EEA7039ABA54E1ACB7A3AB0C927E'
+$loaderDllHash = '153FEF0C67B27CAE93B82C89A5B70429F7BCDAB6F30D49E5E0E6D1B763140543'
 
 function Find-GameBin([string]$path) {
     if ([string]::IsNullOrWhiteSpace($path)) { return }
@@ -105,15 +105,33 @@ function Install-PhotoCamera([string]$bin) {
             (Test-Path -LiteralPath (Join-Path $bin 'UE4SS.dll')) -or (Test-Path -LiteralPath (Join-Path $bin 'xinput1_3.dll')))) {
         throw "Found a partial or custom UE4SS installation in $bin. Use the manual install steps for this setup."
     }
-    Write-Host "Installing Photo Camera 1.1.2 in $bin"
-    if ($existingLoader) {
-        Write-Host 'Using your existing UE4SS installation.'
-        if ((Get-FileHash -LiteralPath $core).Hash -ne $loaderDllHash) {
-            Write-Warning 'Your UE4SS build differs from the tested build 3.0.1-1011-gb50986bd.'
+    Write-Host "Installing Photo Camera 1.1.3 in $bin"
+    $ini = Join-Path $loader 'UE4SS-settings.ini'
+    $legacy = $false
+    foreach ($path in $proxy,$core,$ini) {
+        $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if ($file -and ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw "Custom loader path. See GUIDE.md before upgrading."
         }
     }
+    if ($existingLoader) {
+        $dllId = (Get-FileHash -LiteralPath $core).Hash
+        $proxyId = (Get-FileHash -LiteralPath $proxy).Hash
+        $legacy = ($dllId -eq '2ad348bf2025bd26b2aa63b478d9813afbd4e656c9bcfb3fdf6752c4d285f298' -and
+            $proxyId -eq '8afd615b5c33c34bb2822af01dfe862097a8a82e1a1bd7888268e6467f4e1627' -and
+            (Test-Path -LiteralPath (Join-Path $destination 'Scripts\main.lua') -PathType Leaf) -and
+            (Test-Path -LiteralPath $ini -PathType Leaf) -and
+            (Get-FileHash -LiteralPath $ini).Hash -eq '4e9bbdb5f50a6dcaffe4046edb2d78669255c7adc079af98e8d3e364c3593e74')
+        if (!$legacy -and ($dllId -ne $loaderDllHash -or $proxyId -ne 'f4477a8f19bb6e9ab1f571a1c430344ac7b81d2f9ad9a975b3135cbcd3dba083')) {
+            throw 'Unrecognized UE4SS pair or customized previous loader. See the manual upgrade in GUIDE.md.'
+        }
+        if ($legacy -and (Get-ChildItem -LiteralPath $mods -Directory -Force | Where-Object Name -ne $modName)) {
+            throw 'Shared loader. Review the manual upgrade in GUIDE.md first.'
+        }
+    }
+    $installLoader = !$existingLoader -or $legacy
     Assert-Archive $modZip $modHash
-    if (!$existingLoader) { Assert-Archive $loaderZip $loaderHash }
+    if ($installLoader) { Assert-Archive $loaderZip $loaderHash }
 
     $id = [Guid]::NewGuid().ToString('N')
     $tempParent = [IO.Path]::GetTempPath()
@@ -123,6 +141,8 @@ function Install-PhotoCamera([string]$bin) {
     $pending = Join-Path $loader $pendingName
     $backup = Join-Path $loader "PhotoCamera-backup-$(Get-Date -Format yyyyMMdd-HHmmss)-$($id.Substring(0,8))"
     $created = @()
+    $saved = @()
+    $previous = Join-Path $loader "PhotoCamera-loader-backup-$id"
     $movedOld = $false
     try {
         Expand-Archive -LiteralPath $modZip -DestinationPath (Join-Path $temp 'mod')
@@ -131,11 +151,19 @@ function Install-PhotoCamera([string]$bin) {
                 !(Test-Path -LiteralPath (Join-Path $source 'Scripts\main.lua') -PathType Leaf)) {
             throw 'The Photo Camera archive is missing its entry point.'
         }
-        if (!$existingLoader) { Expand-Archive -LiteralPath $loaderZip -DestinationPath (Join-Path $temp 'loader') }
+        if ($installLoader) { Expand-Archive -LiteralPath $loaderZip -DestinationPath (Join-Path $temp 'loader') }
         Assert-GameClosed
         [IO.Directory]::CreateDirectory($mods) | Out-Null
         Copy-Item -LiteralPath $source -Destination $pending -Recurse
-        if (!$existingLoader) {
+        if ($installLoader) {
+            if ($legacy) {
+                [IO.Directory]::CreateDirectory($previous) | Out-Null
+                foreach ($path in $proxy,$core,$ini) {
+                    $to = Join-Path $previous ([IO.Path]::GetFileName($path))
+                    [IO.File]::Move($path,$to)
+                    $saved += @{from=$to; to=$path}
+                }
+            }
             foreach ($name in 'ue4ss\UE4SS.dll','ue4ss\LICENSE','ue4ss\UE4SS-settings.ini','dwmapi.dll') {
                 $target = Join-Path $bin $name
                 if ($name -in 'ue4ss\LICENSE','ue4ss\UE4SS-settings.ini' -and (Test-Path -LiteralPath $target -PathType Leaf)) { continue }
@@ -155,12 +183,14 @@ function Install-PhotoCamera([string]$bin) {
     } catch {
         if ($movedOld) { [IO.Directory]::Move($backup, $destination) }
         foreach ($file in $created) { [IO.File]::Delete($file) }
+        foreach ($entry in $saved) { [IO.File]::Move($entry.from,$entry.to) }
         throw
     } finally {
         Remove-StagingDirectory $loader $pendingName
         Remove-StagingDirectory $tempParent $tempName
     }
 
+    if ($legacy) { Write-Host "Previous loader backed up to $previous" }
     if ($movedOld) { Write-Host "Previous Photo Camera backed up to $backup" }
     Write-Host 'Installed. Start VHOLUME and enter a level. Press 5 for camera mode or 6 for Camera Settings.'
 }

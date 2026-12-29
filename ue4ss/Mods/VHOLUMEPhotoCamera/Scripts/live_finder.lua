@@ -18,7 +18,7 @@ return function(ue, configure)
         ue.call(scene..'SetMobility',component,2)
         assert(ue.call(scene..'K2_AttachToComponent',component,body.root,FName('None'),0,0,0,false),
             'Cannot attach live viewfinder')
-        ue.call(scene..'K2_SetRelativeLocationAndRotation',component,position,rotation,false,{},true)
+        ue.call(scene..'K2_SetRelativeLocationAndRotation',component,position,rotation,false,ue.discardHit(),true)
     end
 
     -- Fit a level rectangle inside the moving eyepiece. Only the panel
@@ -113,7 +113,7 @@ return function(ue, configure)
         if turning then
             local width=.02*finder.halfWidth(aspect,math.rad(turn))
             ue.call(scene..'K2_SetRelativeLocationAndRotation',feed.panel,
-                {X=-3.34,Y=0,Z=4.5},{Pitch=turn,Yaw=90,Roll=90},false,{},true)
+                {X=-3.34,Y=0,Z=4.5},{Pitch=turn,Yaw=90,Roll=90},false,ue.discardHit(),true)
             ue.call(scene..'SetRelativeScale3D',feed.panel,{X=width,Y=width/aspect,Z=1})
             feed.turn=turn
         end
@@ -124,7 +124,7 @@ return function(ue, configure)
             local t=math.min(1,zoom*3)
             ue.call(scene..'K2_SetRelativeLocationAndRotation',feed.capture,
                 {X=-3.34+(10.84-22.5*t)/m,Y=0,Z=4.5-4.8*(1-t)/m},
-                {Pitch=0,Yaw=0,Roll=-turn},false,{},true)
+                {Pitch=0,Yaw=0,Roll=-turn},false,ue.discardHit(),true)
             ue.call(material..'SetVectorParameterValue',feed.material,FName('TintColorAndOpacity'),
                 {R=1,G=1,B=1,A=body.finderAlpha or 1})
             feed.atEye=zoom>0

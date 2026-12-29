@@ -97,7 +97,7 @@ return function(ue,cameraPose,log)
             assert(ue.call(scene.."K2_AttachToComponent",body.display,body.root,FName("None"),0,0,0,false),
                 "Cannot attach the camera's rear display")
             ue.call(scene.."K2_SetRelativeLocationAndRotation",body.display,
-                {X=-2.79,Y=0,Z=-.3},{Pitch=0,Yaw=180,Roll=0},false,{},true)
+                {X=-2.79,Y=0,Z=-.3},{Pitch=0,Yaw=180,Roll=0},false,ue.discardHit(),true)
             body.panel=ue.call(actor..'AddComponentByClass',body.actor,ue.object('/Script/Engine.StaticMeshComponent'),true,identity,false)
             assert(ue.valid(body.panel),'Cannot create the physical LCD panel')
             configure(body.panel)
@@ -120,7 +120,7 @@ return function(ue,cameraPose,log)
         local width,height=screen.physicalWidth,screen.physicalHeight
         if vertical then width,height=height,width end
         ue.call(scene..'K2_SetRelativeLocationAndRotation',body.panel,{X=0,Y=0,Z=0},
-            {Pitch=vertical and 90 or 0,Yaw=-90,Roll=90},false,{},true)
+            {Pitch=vertical and 90 or 0,Yaw=-90,Roll=90},false,ue.discardHit(),true)
         ue.call(scene..'SetRelativeScale3D',body.panel,{X=width/100,Y=height/100,Z=1})
         if inspect and not ue.valid(body.inspector) then
             local location,rotation=cameraPose(active)
@@ -205,7 +205,15 @@ return function(ue,cameraPose,log)
         if body.inspecting then
             assert(ue.valid(body.inspector) and ue.valid(body.display),"Settings display left the world")
             local location,rotation=cameraPose(active)
-            ue.call(actor.."K2_SetActorLocationAndRotation",body.inspector,location,rotation,false,{},true)
+            local last=body.lastInspectorPose
+            if not last or last.actor~=body.inspector or last.X~=location.X or last.Y~=location.Y
+                    or last.Z~=location.Z or last.Pitch~=rotation.Pitch or last.Yaw~=rotation.Yaw then
+                ue.call(actor.."K2_SetActorLocationAndRotation",body.inspector,location,rotation,false,ue.discardHit(),true)
+                last=last or {}
+                last.actor,last.X,last.Y,last.Z=body.inspector,location.X,location.Y,location.Z
+                last.Pitch,last.Yaw=rotation.Pitch,rotation.Yaw
+                body.lastInspectorPose=last
+            end
         end
         return body.inspectAmount or 0
     end

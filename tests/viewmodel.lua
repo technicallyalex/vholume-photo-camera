@@ -1,12 +1,36 @@
 local build=dofile(scripts..'viewmodel.lua')
 local calls,actors,logs,meshes={}, {}, {}, {}
 local failAt,parts
+local previousHook=RegisterHook
+local meshPosts={}
+function RegisterHook(path,pre,post)
+    assert(not meshPosts[path],'mesh cleanup registered twice')
+    meshPosts[path]=post
+end
+local function exerciseCleanup(path,receiver,count)
+    local post=assert(meshPosts[path])
+    local freed=0
+    local function outParam()
+        local done=false
+        return {set=function(_,value)
+            assert(value==nil and not done,'bad release of native mesh input')
+            done=true
+            freed=freed+1
+        end}
+    end
+    post({get=function() return {GetAddress=function() return -1 end} end},0)
+    assert(freed==0,'touched another mesh')
+    post({get=function() return receiver end},0,outParam(),outParam(),outParam(),outParam())
+    assert(freed==count,'missing mesh array cleanup')
+end
 local rig=dofile(scripts..'../../../../tests/hand-rig.lua')
 local function object(kind)
     return {kind=kind,valid=true,ImportFileAsTexture2D=function() return object('texture') end,
         CreateRenderTarget2D=function(_,_,w,h) return {valid=true,width=w,height=h} end}
 end
 local ue={valid=function(o) return o~=nil and o.valid==true end, object=object, load=object}
+local scratchHit={}
+function ue.discardHit() return scratchHit end
 ue.load=function(path)
     if path:match('SK_RobertSkinny') then return rig.asset end
     local o=object(path)
@@ -25,6 +49,7 @@ function ue.call(path,receiver,...)
             if parts==failAt then error('injected component failure') end
         end
         local component=object(args[1].kind)
+        function component:GetAddress() return self end
         if args[1].kind=='/Script/Engine.StaticMeshComponent' then meshes[#meshes+1]=component end
         return component
     elseif fn=='CreateDynamicMaterialInstance' then local m=object('material');m.parent=args[2];return m
@@ -32,10 +57,11 @@ function ue.call(path,receiver,...)
     elseif fn=='SetVectorParameterValue' then receiver[args[1]]=args[2]
     elseif fn=='SetHiddenInGame' then receiver.hidden=args[1]
     elseif fn=='CreateMeshSection_LinearColor' then
-        assert(#args[2]>1000 and #args[2]==#args[4] and #args[2]==#args[5])
+        exerciseCleanup(path,receiver,4)
+        assert(#args[2]>100 and #args[2]==#args[4] and #args[2]==#args[5])
         assert(#args[3]%3==0)
         for _,index in ipairs(args[3]) do assert(index>=0 and index<#args[2]) end
-        receiver.sections=1
+        receiver.sections=1;receiver.vertices=#args[2];receiver.triangles=#args[3]/3
     elseif fn=='GetNumSections' then return receiver.sections
     elseif fn=='SetVisibility' then receiver.visible=args[1]
     elseif fn=='SetRelativeScale3D' then receiver.scale=args[1]
@@ -43,10 +69,16 @@ function ue.call(path,receiver,...)
     elseif fn=='SetOwner' then receiver.owner=args[1]
     elseif fn=='UpdateMeshSection_LinearColor' then
         assert(not receiver.failed,'simulated mesh upload failure')
+        exerciseCleanup(path,receiver,3)
         receiver.uploads=(receiver.uploads or 0)+1
     elseif fn=='SetStaticMesh' then return true
     elseif fn=='K2_AttachToComponent' then receiver.parent=args[1];return true
-    elseif fn=='K2_SetRelativeLocationAndRotation' then receiver.relativeLocation,receiver.relativeRotation=args[1],args[2]
+    elseif fn=='K2_SetRelativeLocationAndRotation' then
+        assert(args[3]==false and type(args[4])=='table')
+        assert(not receiver.hitScratch or receiver.hitScratch==args[4],'transform allocated another retained sweep table')
+        receiver.hitScratch=args[4]
+        receiver.transformWrites=(receiver.transformWrites or 0)+1
+        receiver.relativeLocation,receiver.relativeRotation=args[1],args[2]
     elseif fn=='GetVelocity' then return receiver.velocity or {X=0,Y=0,Z=0}
     elseif fn=='K2_DestroyActor' then receiver.valid=false
     elseif fn=='CaptureScene' then receiver.samples=(receiver.samples or 0)+1
@@ -87,6 +119,47 @@ for i,a in ipairs(vm.parts) do
         end
     end
 end
+-- A cancelled preload may never resume its stale rig or leak its hidden actor.
+local function checkStartup()
+    local pawn=active().pawn
+    assert(not vm.prepare(pawn))
+    assert(not vm.prepare(pawn))
+    local first=actors[#actors]
+    assert(first.hidden and not first.valid)
+    assert(not vm.prepare(pawn))
+    vm.cancelPreparation()
+    assert(not vm.prepare(pawn))
+    assert(actors[#actors]~=first and not actors[#actors].valid)
+    local count=#actors
+    local steps=0
+    while not vm.prepare(pawn) do
+        steps=steps+1
+        assert(steps<40,'warmup stalled')
+    end
+    assert(steps>=10,'grip solve was not split across ticks')
+    assert(vm.prepare(pawn) and #actors==count,'duplicated preparation')
+    vm.cancelPreparation()
+    assert(vm.prepare(pawn) and #actors==count,'prepared rig cache lost')
+end
+checkStartup()
+do
+    for stop=1,2 do
+        local partial=active()
+        assert(not vm.buildStep(partial))
+        local body=partial.viewmodel
+        assert(body.actor.hidden and not body.maskedArm and not body.hands)
+        if stop==2 then
+            assert(vm.buildStep(partial))
+            assert(body.actor.hidden and not body.maskedArm and body.hands)
+        end
+        vm.release(partial)
+        assert(not partial.viewmodel and not body.actor.valid)
+        vm.release(partial)
+    end
+    print('PASS: partial equip remains hidden and can be cancelled at either construction stage.')
+end
+calls={} -- Count the visible actor separately from the two warmup actors.
+print('PASS: bounded grip solve, cancelled startup, hidden actor cleanup and neutral pose reuse.')
 local a=active()
 vm.play(a,'equip',0);vm.tick(a,0,false)
 assert(a.viewmodel.actor.hidden)
@@ -184,29 +257,46 @@ near(root.relativeLocation.X,30);near(root.relativeLocation.Y,6);near(root.relat
 near(root.relativeRotation.Pitch,-6);near(root.relativeRotation.Roll,-5)
 local h=carried.viewmodel.hands
 assert(h.updateArm and h.operator.parent==carried.viewmodel.armRoot and h.mesh.visible==false)
+local original=dofile(scripts..'../Assets/Camera/arm-data.lua')
+assert(h.glove.parent==h.operator and h.glove.vertices>1500 and h.operator.vertices<750)
+assert(h.glove.triangles+h.operator.triangles==#original.triangles/3)
 local uploads=h.operator.uploads
+local initialWrites=root.transformWrites
+local still=h.pose
 vm.tick(carried,.53,false)
+assert(initialWrites and root.transformWrites==initialWrites,'Static carry issued a transform')
+assert(h.pose==still,'Settled camera repeated its hand solve')
 assert(uploads==h.operator.uploads,'static glove uploads every tick')
 carried.camera=object('optical camera')
 vm.play(carried,'raise',.54);vm.tick(carried,.70,false)
+assert(root.transformWrites>initialWrites,'Lift must still move camera')
 assert(carried.viewmodel.actor.owner==carried.camera)
 assert(h.updateArm and h.operator.uploads==(uploads or 0)+1 and h.frame.lift>0)
+assert((h.glove.uploads or 0)>0,'Articulated fingers did not animate on lift')
 h.operator.failed=true
 vm.tick(carried,.73,false)
+meshPosts['/Script/ProceduralMeshComponent.ProceduralMeshComponent:UpdateMeshSection_LinearColor'](
+    {get=function() error('upload guard was not reset after failure') end})
 assert(not h.updateArm and h.mesh.visible and h.operator.visible==false and h.mesh.pose.hand_r==h.pose.hand_r)
 assert(not carried.viewmodelFailed,'mesh fallback disabled the camera')
 vm.play(carried,'lower',.85)
 assert(carried.viewmodel.actor.owner==carried.pawn)
 print('PASS: operator mesh, static upload suppression, raise motion and fallback.')
+print('PASS: one cleanup hook per mesh call, private arrays only, guard reset after failure.')
 vm.release(carried)
 print('PASS: carried presentation uses the final view attachment instead of unshaken world-space samples.')
 
 local walking=active();walking.pc.PlayerCameraManager=manager;walking.pawn.velocity={X=700,Y=0,Z=0}
 vm.play(walking,'equip',0)
 local minZ,maxZ=math.huge,-math.huge
+local gripUploads
 for frame=0,180 do
     vm.tick(walking,frame/60,false)
     if frame>60 then
+        local hands=walking.viewmodel.hands
+        assert(hands.updateArm and hands.glove and hands.operator.uploads,'Walking lost the custom arm')
+        gripUploads=gripUploads or hands.glove.uploads or 0
+        assert((hands.glove.uploads or 0)==gripUploads,'Steady grip uploaded again while walking')
         local pos=walking.viewmodel.root.relativeLocation
         minZ,maxZ=math.min(minZ,pos.Z),math.max(maxZ,pos.Z)
         assert(math.abs(pos.Y-7.35)<.7 and math.abs(pos.Z+6)<.7,'jog cycle exceeds its amplitude limit')
@@ -444,3 +534,4 @@ do
     vm.release(a)
     print('PASS: physical portrait roll, reversal, glass fit, optical centering and raised reframe.')
 end
+RegisterHook=previousHook

@@ -1,11 +1,12 @@
+local parts = (...) or {}
 local directory = assert(debug.getinfo(1, "S").source:match("^@(.+[\\/])"))
-local buildControls = dofile(directory .. "controls.lua")
-local buildAnimation = dofile(directory .. "animation.lua")
-local buildHUD = dofile(directory .. "finder_hud.lua")
-local buildLCD=dofile(directory.."camera_lcd.lua")
-local buildCanvas=dofile(directory.."lcd_canvas.lua")
+local buildControls = parts.controls or dofile(directory .. "controls.lua")
+local buildAnimation = parts.animation or dofile(directory .. "animation.lua")
+local buildHUD = parts.hud or dofile(directory .. "finder_hud.lua")
+local buildLCD=parts.lcd or dofile(directory.."camera_lcd.lua")
+local buildCanvas=parts.canvas or dofile(directory.."lcd_canvas.lua")
 
-return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, grid, surface)
+return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, grid, surface, preparation)
     assert(raised or surface, "Lowered photo controls require the camera LCD")
     local ui = { raised = raised,worldSurface=surface~=nil }
     local construct=StaticConstructObject
@@ -33,6 +34,13 @@ return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, gri
     tree.RootWidget = canvas
     local font = ue.load("/Engine/EngineFonts/Roboto.Roboto")
 
+    if preparation then
+        -- Keep a strong UMG owner across engine GC. The widget stays
+        -- collapsed until the live view takes ownership of the ready HUD.
+        preparation.widget=widget
+        ue.call("/Script/UMG.Widget:SetVisibility",widget,2)
+        ue.call("/Script/UMG.UserWidget:AddToViewport",widget,80)
+    end
     local function add(kind, x, y, width, height, parent)
         local child = construct(ue.object("/Script/UMG." .. kind), tree)
         assert(ue.valid(child), "Cannot construct " .. kind)
@@ -63,7 +71,8 @@ return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, gri
         local texture = textures[name]
         if not ue.valid(texture) then
             local library = ue.object("/Script/Engine.Default__KismetRenderingLibrary")
-            texture = library:ImportFileAsTexture2D(pc, assetPath .. name .. ".png")
+            texture = raised and ue.finderTexture and ue.finderTexture(pc,name)
+                or library:ImportFileAsTexture2D(pc, assetPath .. name .. ".png")
             assert(ue.valid(texture), "Cannot load camera art " .. name)
             textures[name] = texture
         end
@@ -129,7 +138,25 @@ return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, gri
             block(0,fh*i/3,fw,stroke,guide,thirds)
         end
         ue.call("/Script/UMG.Widget:SetVisibility",thirds,grid and 3 or 2)
-        buildHUD(ue, ui, rect, binds, controller, draw)
+        if preparation then
+            -- Reserve the HUD layer now so later stages keep the reticle
+            -- and shutter curtain on top. No extra visible frame is drawn.
+            local layer=add("CanvasPanel",0,0,w,h)
+            local function populate(work)
+                local parent=canvas
+                canvas=layer
+                local nextStage=work()
+                canvas=parent
+                if nextStage then return function() return populate(nextStage) end end
+            end
+            preparation.work=function()
+                return populate(function()
+                    return buildHUD(ue,ui,rect,binds,controller,draw,true)
+                end)
+            end
+        else
+            buildHUD(ue, ui, rect, binds, controller, draw)
+        end
 
         if reticle ~= 4 then
             local cx, cy = x + fw / 2, y + fh / 2
@@ -221,10 +248,15 @@ return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, gri
     local saveStatus=text(surface and 32 or w-280*unit,queueY,surface and w-64 or 260*unit,
         surface and 28 or 17*unit,surface and 18 or 9,rgb(.88,.73,.47),"")
     ue.call("/Script/UMG.TextLayoutWidget:SetJustification",saveStatus,2)
-    function ui.setSaveStatus(value) saveStatus:SetText(FText(value)) end
+    local previousStatus
+    function ui.setSaveStatus(value)
+        if previousStatus==value then return end
+        saveStatus:SetText(FText(value))
+        previousStatus=value
+    end
     buildAnimation(ue, ui, canvas, unit, dpi, cameraArt)
 
-    ue.call("/Script/UMG.Widget:SetVisibility", widget, 3)
+    ue.call("/Script/UMG.Widget:SetVisibility", widget, preparation and 2 or 3)
     function ui.visible(visible)
         ue.call("/Script/UMG.Widget:SetVisibility", widget, visible and 3 or 2)
     end
@@ -237,7 +269,8 @@ return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, gri
     end
 
     if not surface then
-        ue.call("/Script/UMG.UserWidget:AddToViewport", widget, 80)
+        if not preparation then ue.call("/Script/UMG.UserWidget:AddToViewport", widget, 80) end
+        preparation=nil
         ue.call("/Script/UMG.UserWidget:SetDesiredSizeInViewport", widget, { X = w / dpi, Y = h / dpi })
         ue.call("/Script/UMG.UserWidget:SetPositionInViewport", widget, { X = 0, Y = 0 }, false)
     end

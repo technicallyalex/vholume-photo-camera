@@ -59,5 +59,32 @@ return function(ue, assetPath, log)
         active.soundChannels = nil
     end
 
+    -- Cold media initialization otherwise blocks the first visible equip.
+    -- Open the actual cue with autoplay disabled, then close
+    -- the temporary channel before accepting input or leaving this map.
+    local preparing
+    function audio.finishPreparation()
+        local active=preparing
+        preparing=nil
+        if active then
+            local ok,err=pcall(audio.release,active)
+            if not ok then log("Audio warmup cleanup: "..tostring(err)) end
+        end
+    end
+
+    function audio.prepare(pc)
+        if not ue.valid(pc) then return end
+        preparing={pc=pc,soundChannels={}}
+        local ok,err=pcall(function()
+            local channel=makeChannel(preparing,"handling")
+            channel.player.PlayOnOpen=false
+            assert(ue.call(media.."OpenFile",channel.player,assetPath.."Sounds/equip.mp4"),"Cannot prepare equip sound")
+        end)
+        if not ok then
+            audio.finishPreparation()
+            log("Deferred camera sound: "..tostring(err))
+        end
+    end
+
     return audio
 end

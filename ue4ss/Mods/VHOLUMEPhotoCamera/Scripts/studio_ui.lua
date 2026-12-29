@@ -72,7 +72,9 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
     local function texture(name)
         if not ue.valid(textures[name]) then
             local rendering = ue.object("/Script/Engine.Default__KismetRenderingLibrary")
-            textures[name] = rendering:ImportFileAsTexture2D(pc,assets..name..".png")
+            local path=assets..name..".png"
+            textures[name] = name=='Studio/folder' and ue.texture and ue.texture(pc,path,5)
+                or rendering:ImportFileAsTexture2D(pc,path)
             assert(ue.valid(textures[name]),"Missing Camera Settings art "..name)
         end
         return textures[name]
@@ -229,11 +231,17 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         return ui
     end
 
-    block(0,0,w,h,color(.006,.011,.009,.67))
+    local background=color(.006,.011,.009,surface and 1 or .67)
+    block(0,0,w,h,background)
     local queueStatus=label(surface and 32 or w/2-200*unit,surface and h-26 or h-17*unit,
         surface and w-64 or 400*unit,surface and 26 or 16*unit,surface and 18 or 9,"",gold)
     ue.call("/Script/UMG.TextLayoutWidget:SetJustification",queueStatus,1)
-    function ui.setSaveStatus(value) queueStatus:SetText(FText(value)) end
+    local previousStatus
+    function ui.setSaveStatus(value)
+        if previousStatus==value then return end
+        queueStatus:SetText(FText(value))
+        previousStatus=value
+    end
     if keyPage then
         local group = binds.groups[keyPage]
         if surface then unit=1.24 end
@@ -485,7 +493,11 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         local artW,artH=240,240*96/112
         local artClip=add('CanvasPanel',84,141,artW,artH)
         ue.call(widgetPath..'SetClipping',artClip,1)
+        -- Give the animation an opaque backing so advancing a frame never
+        -- requires clearing the whole target or resubmitting every glyph.
+        block(0,0,artW,artH,background,artClip)
         local artwork=add('Image',0,0,artW*8,artH*6,artClip)
+        if ui.renderer and ui.renderer.sprite then ui.renderer.sprite(artwork,artClip) end
         local artName,artStart,artFrame,artNow,artTexture
         local title=label(36,354,345,50,38,'',ink)
         local detail=label(38,408,342,40,20,'',quiet);detail:SetAutoWrapText(true)

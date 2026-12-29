@@ -1,11 +1,12 @@
 -- A local, non-colliding camera body. All motion uses the game's real-time clock;
 -- no timers or hooks retain actors after the camera session is released.
-return function(ue, cameraPose, log)
+return function(ue, cameraPose, log, preparedFiles)
+    local files=preparedFiles or {}
     local directory=assert(debug.getinfo(1,"S").source:match("^@(.+[\\/])"))
-    local hands=dofile(directory.."hands.lua")(ue)
+    local hands=(files.hands or dofile(directory.."hands.lua"))(ue)
     local operator
-    local carry=dofile(directory..'carry_motion.lua')
-    local screen=dofile(directory.."studio_screen.lua")(ue,cameraPose,log)
+    local carry=files.carry or dofile(directory..'carry_motion.lua')
+    local screen=(files.screen or dofile(directory.."studio_screen.lua"))(ue,cameraPose,log)
     local model = {}
     local actorPath, scenePath = "/Script/Engine.Actor:", "/Script/Engine.SceneComponent:"
     local primitivePath = "/Script/Engine.PrimitiveComponent:"
@@ -89,7 +90,7 @@ return function(ue, cameraPose, log)
             if body.armRoot then
                 ue.call(scenePath..'SetRelativeScale3D',body.armRoot,size)
                 ue.call(scenePath..'K2_SetRelativeLocationAndRotation',body.armRoot,
-                    {X=shift,Y=0,Z=0},{Pitch=0,Yaw=0,Roll=0},false,{},true)
+                    {X=shift,Y=0,Z=0},{Pitch=0,Yaw=0,Roll=0},false,ue.discardHit(),true)
             end
             local p=frame.position
             frame.position={X=p.X*magnification+shift,Y=p.Y*magnification,Z=p.Z*magnification}
@@ -185,9 +186,49 @@ return function(ue, cameraPose, log)
         mesh.bVisibleInRealTimeSkyCaptures=false
         ue.call(primitivePath.."SetVisibleInRayTracing",mesh,false)
     end
-    finder=dofile(directory.."live_finder.lua")(ue,configure)
+    finder=(files.live or dofile(directory.."live_finder.lua"))(ue,configure)
 
-    local function create(active)
+    -- Solve the neutral grip while loading the level. This actor is hidden
+    -- from birth, has no collision and is destroyed even if fitting fails.
+    local prepared,work=false,nil
+    function model.cancelPreparation()
+        work=nil
+    end
+    function model.prepare(pawn)
+        if prepared then return true end
+        if not operator then
+            operator=dofile(directory..'operator_arm.lua')
+            return false
+        end
+        if work then
+            local ok,reason=coroutine.resume(work)
+            if not ok then work=nil;error(reason,0) end
+            if coroutine.status(work)=='dead' then work=nil;prepared=true end
+            return prepared
+        end
+        local actor=pawn:GetWorld():SpawnActor(ue.object('/Script/Engine.Actor'),{X=0,Y=0,Z=0},{Pitch=0,Yaw=0,Roll=0})
+        if not ue.valid(actor) then return true end
+        local ok,why=pcall(function()
+            ue.call(actorPath..'SetActorHiddenInGame',actor,true)
+            ue.call(actorPath..'SetActorEnableCollision',actor,false)
+            local root=ue.call(actorPath..'AddComponentByClass',actor,ue.object('/Script/Engine.SceneComponent'),false,identity,false)
+            local body={actor=actor}
+            return hands.create(body,root,configure,true)
+        end)
+        ue.call(actorPath..'K2_DestroyActor',actor)
+        if not ok then error(why,0) end
+        -- The solver and binder are pure Lua and retain no world objects.
+        local h=why
+        work=coroutine.create(function()
+            hands.prepare(h)
+            coroutine.yield()
+            operator(ue,nil,h,nil,nil,true)
+        end)
+        return false
+    end
+
+    local function createShell(active)
+        model.cancelPreparation()
         assert(ue.valid(active.pawn) and ue.valid(active.pc) and ue.valid(active.firstPerson),
             "Camera owner unavailable")
         local body = { position=-1, materials={}, glassOnly=false }
@@ -201,8 +242,10 @@ return function(ue, cameraPose, log)
         local textured=ue.load('/Game/Materials/M_DreamUV_BC.M_DreamUV_BC')
         assert(ue.valid(cube) and ue.valid(cylinder) and ue.valid(material) and ue.valid(textured), "Camera body assets unavailable")
         local textures={}
-        for _,name in ipairs({'Metal012','Metal029','Leather037'}) do
-            textures[name]=ue.object('/Script/Engine.Default__KismetRenderingLibrary'):ImportFileAsTexture2D(active.pc,directory..'../Assets/Camera/'..name..'.png')
+        for slot,name in ipairs({'Metal012','Metal029','Leather037'}) do
+            local path=directory..'../Assets/Camera/'..name..'.png'
+            textures[name]=ue.texture and ue.texture(active.pc,path,slot)
+                or ue.object('/Script/Engine.Default__KismetRenderingLibrary'):ImportFileAsTexture2D(active.pc,path)
             assert(ue.valid(textures[name]),'Camera texture unavailable: '..name)
         end
         local location, rotation = cameraPose(active)
@@ -237,7 +280,7 @@ return function(ue, cameraPose, log)
             assert(ue.call("/Script/Engine.StaticMeshComponent:SetStaticMesh", mesh,
                 part[1]=="Cube" and cube or cylinder), "Cannot assign a camera body mesh")
             ue.call(scenePath.."K2_SetRelativeLocationAndRotation", mesh,
-                {X=part[3],Y=part[4],Z=part[5]}, {Pitch=part[9] or 0,Yaw=0,Roll=0}, false, {}, true)
+                {X=part[3],Y=part[4],Z=part[5]}, {Pitch=part[9] or 0,Yaw=0,Roll=0}, false, ue.discardHit(), true)
             ue.call(scenePath.."SetRelativeScale3D", mesh, {X=part[6]/100,Y=part[7]/100,Z=part[8]/100})
             local tint = body.materials[part[2]]
             if not ue.valid(tint) then
@@ -265,12 +308,18 @@ return function(ue, cameraPose, log)
             ue.call(scenePath..'SetMobility',body.armRoot,2)
             assert(ue.call(scenePath..'K2_AttachToComponent',body.armRoot,body.viewRoot,FName('None'),0,0,0,false),'Cannot anchor arm to view')
         end
-        hands.create(body,body.armRoot or root,configure)
+        pcall(function() body.parkour=active.pawn.ParkourMovement end)
+    end
+
+    local function createGrip(active)
+        local body=active.viewmodel
+        assert(ue.valid(body.actor) and ue.valid(body.root),'Lost camera during equip')
+        hands.create(body,body.armRoot or body.root,configure)
         local h=body.hands
         if body.armRoot and h then
             h.restoreMesh=function(err)
                 h.updateArm=nil
-                if h.operator and ue.valid(h.operator) then ue.call(scenePath..'SetVisibility',h.operator,false,false) end
+                if h.operator and ue.valid(h.operator) then ue.call(scenePath..'SetVisibility',h.operator,false,true) end
                 ue.call(scenePath..'SetVisibility',h.mesh,true,false)
                 log('Using the original arm for this camera session: '..tostring(err))
             end
@@ -280,10 +329,31 @@ return function(ue, cameraPose, log)
             end)
             if not ok then h.restoreMesh(err) end
         end
+    end
+
+    -- Build the hidden actor in two frames. Mask the player's hand only
+    -- after its replacement and the rear screen are both ready.
+    function model.buildStep(active)
+        if not active.viewmodel then
+            createShell(active)
+            return false
+        end
+        createGrip(active)
+        return true
+    end
+
+    function model.reveal(active)
+        local body=active.viewmodel
+        assert(ue.valid(body.actor),'Lost camera before presentation')
         local ok,err=pcall(maskRightArm,active.pawn,body)
         if not ok then log('Player arm left unchanged '..tostring(err)) end
-        pcall(function() body.parkour=active.pawn.ParkourMovement end)
-        return body
+    end
+
+    local function create(active)
+        createShell(active)
+        createGrip(active)
+        model.reveal(active)
+        return active.viewmodel
     end
 
     local function safely(active, action)
@@ -466,8 +536,17 @@ return function(ue, cameraPose, log)
             if body.viewRoot then
                 assert(ue.valid(body.viewRoot),'Player view left the world')
                 approach(active,body,frame,travel)
-                ue.call(scenePath..'K2_SetRelativeLocationAndRotation',body.root,
-                    frame.position,frame.rotation,false,{},true)
+                -- The parent already follows the player's view. Submit only
+                -- changes in the local transform, including optical zoom.
+                local prev,pos,rot=body.lastRootPose,frame.position,frame.rotation
+                if not prev or prev.X~=pos.X or prev.Y~=pos.Y or prev.Z~=pos.Z
+                        or prev.Pitch~=rot.Pitch or prev.Yaw~=rot.Yaw or prev.Roll~=rot.Roll then
+                    ue.call(scenePath..'K2_SetRelativeLocationAndRotation',body.root,pos,rot,false,ue.discardHit(),true)
+                    prev=prev or {}
+                    prev.X,prev.Y,prev.Z=pos.X,pos.Y,pos.Z
+                    prev.Pitch,prev.Yaw,prev.Roll=rot.Pitch,rot.Yaw,rot.Roll
+                    body.lastRootPose=prev
+                end
             else
             local location, rotation = cameraPose(active)
             local pitch, yaw = math.rad(rotation.Pitch), math.rad(rotation.Yaw)
@@ -478,7 +557,7 @@ return function(ue, cameraPose, log)
                 Z=location.Z+x*sp+z*cp,
             }
             ue.call(actorPath.."K2_SetActorLocationAndRotation",body.actor,position,
-                {Pitch=rotation.Pitch+tilt,Yaw=rotation.Yaw+yaw,Roll=roll},false,{},true)
+                {Pitch=rotation.Pitch+tilt,Yaw=rotation.Yaw+yaw,Roll=roll},false,ue.discardHit(),true)
             end
             if body.visible~=true then ue.call(actorPath.."SetActorHiddenInGame",body.actor,false) end
             body.visible=true

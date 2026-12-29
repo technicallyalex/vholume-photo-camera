@@ -49,7 +49,7 @@ return function(ue, pose, log, calibrationEV)
         local tangent = math.tan(math.rad(active.lens.FieldOfView) / 2) * active.rect.w / active.rect.fullWidth
         capture.FOVAngle = math.deg(2 * math.atan(tangent * math.max(1, 1 / ratio)))
         ue.call("/Script/Engine.Actor:K2_SetActorLocationAndRotation", active.meterActor,
-            location, rotation, false, {}, true)
+            location, rotation, false, ue.discardHit(), true)
         ue.call(capturePath .. "CaptureScene", capture)
 
         local pixels = {}
