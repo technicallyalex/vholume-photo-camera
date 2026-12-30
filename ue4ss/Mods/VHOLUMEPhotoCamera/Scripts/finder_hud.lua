@@ -56,6 +56,8 @@ return function(ue, ui, rect, binds, controller, draw, staged)
     block(headerX+25*u,headerY+u,29*u,12*u,edge)
     fields.number = label(headerX+25*u,headerY+2*u,29*u,8,ink,nil,1)
     function ui.setFrameNumber(number) set("number",string.format("%03d",number)) end
+    fields.flash=label(headerX+62*u,headerY+2*u,42*u,8,gold,"")
+    function ui.setFlash(enabled) set("flash",enabled and "FLASH" or "") end
 
     local lcdW = math.min(fw,550*u)
     local lcdX, lcdY = (w-lcdW)/2,bottom+2*u
@@ -159,6 +161,7 @@ return function(ue, ui, rect, binds, controller, draw, staged)
             ue.call("/Script/UMG.Widget:SetRenderTranslation",needle,{X=meterOffset/dpi,Y=0})
         end
         function ui.setExposure(mode, values, speed)
+            ui.setFlash(values.flash)
             set("exposureMode",mode)
             set("aperture",string.format("f/%.1f",values.aperture))
             set("shutter",speed:gsub(" s",""):gsub(" ","")..(values.speed <= 1 and "s" or ""))

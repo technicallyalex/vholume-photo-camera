@@ -118,6 +118,8 @@ return function(ue, pc, rect, raised, assetPath, binds, reticle, controller, gri
             end
         end
         ui.setAtEye(false)
+        ui.flash=block(x,y,fw,fh,rgb(.94,.97,1))
+        ue.call("/Script/UMG.Widget:SetRenderOpacity",ui.flash,0)
         local lip = math.max(2, 2 * unit)
         block(x - lip, y - lip, fw + lip * 2, lip, edge)
         block(x - lip, y + fh, fw + lip * 2, lip, edge)

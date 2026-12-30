@@ -29,13 +29,31 @@ return function(scriptPath)
         end
         return table.concat(encoded)
     end
-    local function command(action, result)
-        local helper = (scriptPath.."Photo-Folder.ps1"):gsub("/","\\")
-        if helper:find('[%%!"\r\n]') then return end
-        return 'powershell.exe'
-            ..' -NoLogo -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "'..helper..'"'
-            ..' -Action '..action..' -InitialPathBase64 '..base64(selected)
-            ..(result and (' -ResultPathBase64 '..base64(result)) or "")
+    -- os.execute creates a console before PowerShell can hide its own window.
+    -- The native launcher consumes a complete request without a command shell.
+    local launcher
+    local function launch(action, result, folder)
+        launcher = launcher or package.loadlib(scriptPath.."PhotoFolder.dll","luaopen_PhotoFolder")
+        if not launcher then return false end
+        local path = scriptPath.."PhotoFolder.request"
+        local temp = path.."."..os.time().."-"..math.random(100000,999999)..".tmp"
+        local file = io.open(temp,"wb")
+        if not file then return false end
+        local written = file:write(action,"\n",base64(folder or selected),
+            result and ("\n"..base64(result)) or "")
+        local closed = file:close()
+        if not written or not closed or not os.rename(temp,path) then
+            os.remove(temp)
+            return false
+        end
+        local ok = pcall(launcher)
+        local remaining = io.open(path,"rb")
+        if remaining then
+            remaining:close()
+            os.remove(path)
+            return false
+        end
+        return ok
     end
     local function persist(path)
         local temp, backup = setting..".tmp",setting..".bak"
@@ -73,21 +91,90 @@ return function(scriptPath)
         local limit = utf8.offset(leaf,21)
         return limit and leaf:sub(1,limit-1).."…" or leaf
     end
+    function photos.playback()
+        local page={folder=photos.directory(),index=1,status="LOADING PHOTOS"}
+        local cursor,selectedIndex
+        function page.close()
+            if cursor then os.remove(cursor) end
+            page.closed=true
+        end
+        function page.preview()
+            local file=page.files and page.files[page.index]
+            if not file then return end
+            local key=page.keys[page.index]
+            if not key then return page.folder..file end
+            local path=setting:match("^(.*)/").."/VHOLUMEPhotoCamera.previews/"..key..".jpg"
+            local ready=io.open(path,"rb")
+            if selectedIndex~=page.index then
+                local worker=io.open(cursor,"rb")
+                if worker then
+                    worker:close()
+                    local handle=io.open(cursor,"wb")
+                    if handle then handle:write(tostring(page.index));handle:close() end
+                elseif not ready then
+                    return false
+                end
+                selectedIndex=page.index
+            end
+            if ready then ready:close();return path end
+            local failed=io.open(cursor..".bad"..(page.index-1),"rb")
+            if failed then failed:close();return false end
+            local worker=io.open(cursor,"rb")
+            if worker then worker:close() else return false end
+        end
+        if request then page.status="WAIT FOR THE FOLDER ACTION";return page end
+        sequence=sequence+1
+        local result=setting..".list-"..os.time().."-"..sequence
+        cursor=result..".cursor"
+        local handle=io.open(cursor,"wb")
+        if handle then handle:write("1");handle:close() end
+        local folder=selected
+        request={path=result,kind="list",started=os.time(),page=page}
+        local function startWorker()
+            if not launch("List",result,folder) then
+                local file=io.open(result,"wb")
+                if file then file:write("ERROR");file:close() end
+            end
+        end
+        if not ExecuteAsync or not pcall(ExecuteAsync,startWorker) then startWorker() end
+        return page
+    end
     function photos.choose()
         if request then return "WAIT FOR THE FOLDER ACTION" end
         sequence = sequence+1
         local result = setting..".choose-"..os.time().."-"..sequence
         os.remove(result)
-        local launch = command("Choose",result)
-        if not launch then return "FOLDER CHOOSER PATH UNAVAILABLE" end
-        if not os.execute('start "" /b '..launch) then return "COULD NOT OPEN FOLDER CHOOSER" end
+        if not launch("Choose",result) then return "COULD NOT OPEN FOLDER CHOOSER" end
         request = {path=result,kind="choose",started=os.time()}
         return "CHOOSE A PHOTO FOLDER"
     end
     function photos.poll()
         if not request then return end
         local pending=request
-        local result = read(pending.path,32780)
+        local result = read(pending.path,pending.kind=="list" and 8388608 or 32780)
+        if pending.kind=="list" then
+            if not result and os.time()-pending.started<15 then return end
+            request=nil
+            os.remove(pending.path)
+            local page=pending.page
+            if page.closed then return end
+            if not result or not result:match("^OK[\r\n]") then
+                page.status="COULD NOT READ PHOTO FOLDER"
+                page.close()
+                return
+            end
+            page.files,page.keys={},{}
+            for line in result:gmatch("[^\r\n]+") do
+                local key,name=line:match("^([A-F0-9]+)\t(.+)$")
+                name=name or line
+                if name~="OK" and not name:find("[/\\:%z]") then
+                    page.files[#page.files+1]=name
+                    if key and #key==64 then page.keys[#page.files]=key end
+                end
+            end
+            page.status=#page.files==0 and "NO PHOTOS IN THIS FOLDER" or nil
+            return
+        end
         if not result then
             if pending.kind=="open" and os.time()-pending.started>=12 then
                 request=nil
@@ -134,31 +221,19 @@ return function(scriptPath)
             end
         end
     end
-    local function mkdirCommand()
-        if selected:match('^%a:/[%w%._ /%-]+/$') then
-            local path=selected:sub(1,-2):gsub('/','\\')
-            return 'mkdir "'..path..'" 2>nul'
-        end
-    end
     local attempted
     function photos.preflight()
         -- The first Windows screenshot directory may not exist. Start
         -- creating it during the lift. Only a path snapshot crosses to
         -- the worker. The shutter still verifies the current destination.
         if not ExecuteAsync or not selected or attempted==selected then return end
-        local create=mkdirCommand()
-        if not create then return end
+        local folder=selected
         attempted=selected
-        if not probeFolder() then pcall(ExecuteAsync,function() os.execute(create) end) end
+        if not probeFolder() then pcall(ExecuteAsync,function() launch("Prepare",nil,folder) end) end
     end
     function photos.prepare()
         if probeFolder() then return true end
-        -- Avoid launching the folder picker runtime for ordinary local
-        -- paths. Only pass a restricted drive path to the Windows builtin.
-        local create=mkdirCommand()
-        if create and os.execute(create) and probeFolder() then return true end
-        local launch = command("Prepare")
-        if not launch or not os.execute(launch) then return false end
+        if not launch("Prepare") then return false end
         prepared = selected
         return true
     end
@@ -167,8 +242,7 @@ return function(scriptPath)
         sequence=sequence+1
         local result=setting..".open-"..os.time().."-"..sequence
         os.remove(result)
-        local launch = command("Open",result)
-        if not launch or not os.execute('start "" /b '..launch) then return "COULD NOT OPEN PHOTO FOLDER" end
+        if not launch("Open",result) then return "COULD NOT OPEN PHOTO FOLDER" end
         request={path=result,kind="open",started=os.time()}
         return "OPENING PHOTO FOLDER"
     end

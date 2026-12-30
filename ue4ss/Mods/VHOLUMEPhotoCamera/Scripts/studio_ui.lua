@@ -1,8 +1,9 @@
 local directory = assert(debug.getinfo(1, "S").source:match("^@(.+[\\/])"))
 local buildControls = dofile(directory .. "controls.lua")
 local buildCanvas=dofile(directory..'lcd_canvas.lua')
+local about=dofile(directory..'about.lua')
 
-return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePage, exposure, outputPage, captureConfig, surface)
+return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePage, exposure, outputPage, captureConfig, surface, playback)
     local ui = {}
     local construct=StaticConstructObject
     if surface then
@@ -52,7 +53,7 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         local slot = ue.call("/Script/UMG.CanvasPanel:AddChildToCanvas",parent or activeParent or root,child)
         ue.call("/Script/UMG.CanvasPanelSlot:SetPosition",slot,{X=px/dpi,Y=py/dpi})
         ue.call("/Script/UMG.CanvasPanelSlot:SetSize",slot,{X=sx/dpi,Y=sy/dpi})
-        return child
+        return child,slot
     end
     local function block(px,py,sx,sy,c,parent)
         local b = add("Border",px,py,sx,sy,parent)
@@ -89,6 +90,12 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         return picture("Studio/ui-"..name,px,py,size,size,1)
     end
     local function panelHeader(left,top,width,height,title,icon)
+        if surface then
+            label(32,20,w-64,44,32,title,ink)
+            block(32,69,w-64,2,gold)
+            block(32,481,w-64,2,quiet)
+            return 32,w-64
+        end
         block(left,top,width,height,color(.025,.038,.032,.98))
         block(left,top,width,2*unit,gold)
         local innerX,innerW=left+13*unit,width-26*unit
@@ -127,24 +134,22 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         end
         return target
     end
-    local function button(px,py,sx,sy,title,action,card,step,size,icon)
+    local function button(px,py,sx,sy,title,action,card,step,size)
         local primary = action == "finder"
         local background = block(px,py,sx,sy,primary and primaryColor or buttonColor)
         block(px,py,sx,unit,primary and gold or rule)
-        local iconWidth = icon and 18*unit or 0
-        local image = icon and glyph(icon,px+5*unit,py+(sy-12*unit)/2,12*unit)
-        local textSize=size or (icon and 9.2 or 10)
+        local textSize=size or 10
         local offset=surface and math.max(0,(sy-textSize*unit*1.12)/2) or (size and 1 or 4)*unit
-        local text = label(px+iconWidth,py+offset,sx-iconWidth-2*unit,sy-offset,
+        local text = label(px,py+offset,sx,sy-offset,
             textSize,title,surface and primary and gold or ink,true)
         local target = hitBox(px,py,sx,sy,action,card,step,background)
         target.primary = primary
-        return text,image,target
+        return text,nil,target
     end
     local function stepper(px,py,sx,titleSize,action,card)
-        local arrowW, height = 22*unit, 22*unit
-        button(px,py,arrowW,height,"‹",action,card,-1,15)
-        button(px+sx-arrowW,py,arrowW,height,"›",action,card,1,15)
+        local arrowW, height = 30*unit, 22*unit
+        button(px,py,arrowW,height,"PREV",action,card,-1,9)
+        button(px+sx-arrowW,py,arrowW,height,"NEXT",action,card,1,9)
         return label(px+arrowW,py+3*unit,sx-2*arrowW,height,titleSize,"",ink,true)
     end
 
@@ -242,57 +247,102 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         queueStatus:SetText(FText(value))
         previousStatus=value
     end
+    if playback then
+        local header=label(32,14,w-64,38,26,"PLAYBACK",ink)
+        local status=label(32,210,w-64,50,25,"",quiet,true)
+        local image,slot=add("Image",0,0,1,1)
+        image:SetColorAndOpacity(color(1.8,1.8,1.8))
+        button(32,h-72,204,46,"NEWER","browse",nil,-1,23)
+        button(248,h-72,204,46,"OLDER","browse",nil,1,23)
+        button(w-294,h-72,262,46,"BACK TO SETTINGS","playbackBack",nil,nil,23)
+        local lastIndex,lastStatus,lastPath
+        local function display()
+            local files,index=playback.files,playback.index
+            local file=files and files[index]
+            if lastIndex==index and lastStatus==playback.status and lastPath~=nil then return end
+            local path=file and playback.preview()
+            if lastIndex==index and lastStatus==playback.status and path==lastPath then return end
+            lastIndex,lastStatus,lastPath=index,playback.status,path
+            ue.call(widgetPath.."SetVisibility",image,2)
+            status:SetText(FText(playback.status or ""))
+            if not file then return end
+            local title=file:gsub("%.%w+$",""):gsub("^VHOLUME_","")
+            local cutoff=utf8.offset(title,46)
+            if cutoff then title=title:sub(1,cutoff-1).."…" end
+            header:SetText(FText(index.." / "..#files.."    "..title))
+            if not path then
+                status:SetText(FText(path==false and "PREVIEW UNAVAILABLE" or "LOADING PHOTO"))
+                return
+            end
+            local ok,texture,width,height=pcall(function()
+                local photo=ue.texture(pc,path,6+(index-1)%3)
+                return photo,photo:Blueprint_GetSizeX(),photo:Blueprint_GetSizeY()
+            end)
+            if not ok or not width or not height or width<=0 or height<=0 then
+                status:SetText(FText("PREVIEW UNAVAILABLE"))
+                return
+            end
+            local scale=math.min((w-64)/width,(h-140)/height)
+            local sx,sy=width*scale,height*scale
+            image:SetBrushFromTexture(texture,false)
+            ue.call("/Script/UMG.CanvasPanelSlot:SetPosition",slot,{X=(w-sx)/2,Y=56+(h-140-sy)/2})
+            ue.call("/Script/UMG.CanvasPanelSlot:SetSize",slot,{X=sx,Y=sy})
+            ue.call(widgetPath.."SetVisibility",image,3)
+        end
+        ui.update,ui.tick=display,display
+        function ui.notice(value) status:SetText(FText(value)) end
+        return attach()
+    end
     if keyPage then
         local group = binds.groups[keyPage]
-        if surface then unit=1.24 end
-        local keyW,keyH = math.min(panelW,550*unit), (185 + (#group-1)*29)*unit
-        local panelWidth=surface and w-32 or keyW
+        local maxRows=0
+        for _,items in ipairs(binds.groups) do maxRows=math.max(maxRows,#items-1) end
+        if surface then unit=1 end
+        local keyW,keyH = math.min(panelW,550*unit), (185+maxRows*29)*unit
+        if surface then keyH=h end
+        local panelWidth=surface and w or keyW
         local left,top = (w-panelWidth)/2,(h-keyH)/2
         local innerX,innerW = panelHeader(left,top,panelWidth,keyH,"CAMERA SETTINGS / KEYBINDS","keybinds")
-        local tabW = (innerW-(#binds.groups-1)*5*unit)/#binds.groups
+        local tabGap=(surface and 8 or 5)*unit
+        local tabH=(surface and 42 or 23)*unit
+        local tabY=top+(surface and 82 or 41)*unit
+        local tabW = (innerW-(#binds.groups-1)*tabGap)/#binds.groups
         for i, group in ipairs(binds.groups) do
-            local px = innerX+(i-1)*(tabW+5*unit)
-            button(px,top+41*unit,tabW,23*unit,group[1]:upper(),"bindPage",nil,i,surface and 14 or nil)
-            if i == keyPage then block(px,top+62*unit,tabW,2*unit,gold) end
+            local px = innerX+(i-1)*(tabW+tabGap)
+            button(px,tabY,tabW,tabH,group[1]:upper(),"bindPage",nil,i,surface and 20 or nil)
+            if i == keyPage then block(px+8*unit,tabY+tabH-3*unit,tabW-16*unit,3*unit,gold) end
         end
+        -- Reserve a full line for rebind and reset messages, even on the
+        -- longest tab. Every tab shares the same row and footer positions.
+        local footerY = surface and 493 or top+keyH-68*unit
+        local statusY = surface and footerY-47 or footerY-38*unit
+        local rowStart = top+(surface and 136 or 72)*unit
+        local rowPitch = surface and math.min(37,math.floor((statusY-rowStart)/maxRows)) or 29*unit
+        local rowH = rowPitch-4*unit
         local captions = {}
         for i=2,#group do
             local id,title = group[i][1],group[i][2]
-            local py = top+(72+(i-2)*29)*unit
-            local background = block(innerX,py,innerW,25*unit,buttonColor)
-            label(innerX+8*unit,py+4*unit,innerW-153*unit,20*unit,surface and 15 or 11,title,ink)
-            block(innerX+innerW-138*unit,py+2*unit,134*unit,21*unit,surface and selectedColor or color(.15,.18,.15))
-            local caption = label(innerX+innerW-138*unit,py+4*unit,134*unit,21*unit,surface and 14 or 10,binds.label(id),ink,true)
+            local py = rowStart+(i-2)*rowPitch
+            local valueW=(surface and 184 or 134)*unit
+            local valueX=innerX+innerW-valueW-4*unit
+            local background = block(innerX,py,innerW,rowH,buttonColor)
+            label(innerX+8*unit,py+4*unit,innerW-valueW-20*unit,rowH-4*unit,surface and 20 or 11,title,ink)
+            block(valueX,py+2*unit,valueW,rowH-4*unit,surface and selectedColor or color(.15,.18,.15))
+            local caption = label(valueX,py+4*unit,valueW,rowH-4*unit,surface and 19 or 10,binds.label(id),ink,true)
             captions[id] = caption
-            hitBox(innerX,py,innerW,25*unit,"bindKey",nil,id,background)
+            hitBox(innerX,py,innerW,rowH,"bindKey",nil,id,background)
         end
-        local footerY = top+keyH-68*unit
-        local backW,resetW,footerH=surface and 182 or 134,surface and 182 or 132,surface and 28 or 24
-        local back = button(innerX,footerY,backW*unit,footerH*unit,"BACK TO SETTINGS","bindBack",nil,nil,surface and 14 or nil,"back")
-        local reset = button(innerX+innerW-resetW*unit,footerY,resetW*unit,footerH*unit,"RESET DEFAULTS","bindReset",nil,nil,surface and 14 or nil)
-        local status = label(innerX,footerY-38*unit,innerW,30*unit,surface and 14 or 9,"",gold)
-        local keyboardHints=add("CanvasPanel",innerX,footerY+43*unit,innerW,(surface and 21 or 16)*unit)
-        if surface then
-            label(0,0,innerW,21*unit,14,
-                binds.tabHint().." Focus     Enter Select     "..binds.token("studio").." Back",quiet,false,keyboardHints)
-        else
-            ui.addControlRow(0,0,innerW,{
-                {"tab",0,"Focus",binds.tabHint()}, {"enter",0,"Activate","Enter"},
-                {"studio",0,"Back",binds.token("studio")},
-                {"finder",0,"Finder",binds.token("finder")},
-            },keyboardHints,true,.78)
-        end
-        local controllerHint=label(innerX,footerY+43*unit,innerW,18*unit,surface and 12 or 8,"",quiet)
+        local backW,resetW,footerH=surface and 440 or 134,surface and 488 or 132,surface and 43 or 24
+        local back = button(innerX,footerY,backW*unit,footerH*unit,"BACK TO SETTINGS","bindBack",nil,nil,surface and 24 or nil)
+        local reset = button(innerX+innerW-resetW*unit,footerY,resetW*unit,footerH*unit,"RESET DEFAULTS","bindReset",nil,nil,surface and 24 or nil)
+        local status = label(innerX,statusY,innerW,30*unit,surface and 19 or 9,"",gold)
         function ui.keyStatus(capturing, message, resetting, controller)
-            ue.call(widgetPath.."SetVisibility",keyboardHints,not controller and not capturing and 3 or 2)
-            controllerHint:SetText(FText(capturing and "Select Cancel Rebind to stop capturing input."
-                or controller and "D-PAD   Navigate       A   Select       B   Back       LT   Finder" or ""))
             for id, caption in pairs(captions) do
                 caption:SetText(FText(id == capturing and "PRESS INPUT" or binds.label(id)))
             end
             back:SetText(FText(capturing and "CANCEL REBIND" or "BACK TO SETTINGS"))
             reset:SetText(FText(resetting and "CONFIRM RESET" or "RESET DEFAULTS"))
-            local prompt = "Select a binding to change it. Changes save automatically."
+            local prompt = ""
             if capturing == "fine" then
                 prompt = "Press Left Shift or Right Shift."
             elseif capturing then
@@ -310,8 +360,8 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
             block(32,69,w-64,2,gold)
             label(32,88,960,30,21,'FILE FORMAT',gold)
             local formatWidth=624
-            button(32,128,76,64,'‹','captureStep','format',-1,36)
-            button(32+formatWidth-76,128,76,64,'›','captureStep','format',1,36)
+            button(32,128,76,64,'PREV','captureStep','format',-1,20)
+            button(32+formatWidth-76,128,76,64,'NEXT','captureStep','format',1,20)
             local format=label(120,138,formatWidth-176,50,34,'',ink,true)
             label(32,235,960,30,21,'GAME RESOLUTION',gold)
             local dimensions=label(32,276,960,52,36,'',ink)
@@ -360,16 +410,13 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         end
         local footerY=top+ph-68*unit
         local notice=label(innerX,footerY-22*unit,innerW,18*unit,9,"",gold)
-        button(innerX,footerY,134*unit,24*unit,"BACK TO SETTINGS","outputBack",nil,nil,nil,"back")
-        button(innerX+innerW-134*unit,footerY,134*unit,24*unit,"OPEN VIEWFINDER","finder",nil,nil,nil,"finder")
-        local hint=label(innerX,footerY+43*unit,innerW,16*unit,8,"",quiet)
+        button(innerX,footerY,134*unit,24*unit,"BACK TO SETTINGS","outputBack",nil,nil,nil)
+        button(innerX+innerW-134*unit,footerY,134*unit,24*unit,"OPEN VIEWFINDER","finder",nil,nil,nil)
         function ui.notice(message) notice:SetText(FText(message)) end
         function ui.update(_,_,_,_,_,_,controller)
             values.format:SetText(FText(captureConfig.formats[captureConfig.format]))
             local width,height=captureConfig.dimensions(rect)
             sizeText:SetText(FText(string.format("%d x %d pixels   /   %d:%d",width,height,rect.columns,rect.rows)))
-            hint:SetText(FText(controller and "D-PAD   Navigate / adjust       A   Select       B   Back       LT   Finder"
-                or "ARROWS   Navigate / adjust       TAB   Next control       ENTER   Select"))
             updateContext()
         end
         function ui.moveOutputFocus(direction)
@@ -385,10 +432,11 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
 
     if exposurePage then
         if surface then unit=1 end
-        local pw, ph = (wide and 960 or 580)*unit, (surface and 520 or wide and 340 or 490)*unit
+        local pw, ph = (wide and 960 or 580)*unit, (wide and 340 or 490)*unit
+        if surface then pw,ph=w,h end
         local left, top = (w-pw)/2, (h-ph)/2
         local innerX, innerW = panelHeader(left,top,pw,ph,"CAMERA SETTINGS / EXPOSURE","exposure")
-        local modesY, isoY = top+(surface and 62 or 49)*unit, top+(surface and 62 or wide and 49 or 220)*unit
+        local modesY, isoY = top+(surface and 86 or 49)*unit, top+(surface and 86 or wide and 49 or 220)*unit
         local column = wide and (innerW-16*unit)/2 or innerW
         local isoX = wide and innerX+column+16*unit or innerX
         label(innerX,modesY,column,26*unit,surface and 21 or 10,"EXPOSURE MODE",gold)
@@ -423,8 +471,8 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
                 values[id], rows[#rows+1] = caption, target
             else
                 local sx = isoX+column-valueWidth*unit
-                local _,_,target = button(sx,py,arrowWidth*unit,rowH*unit,"‹",id,nil,-1,surface and 24 or 15)
-                button(isoX+column-arrowWidth*unit,py,arrowWidth*unit,rowH*unit,"›",id,nil,1,surface and 24 or 15)
+                local _,_,target = button(sx,py,arrowWidth*unit,rowH*unit,"LESS",id,nil,-1,surface and 15 or 8)
+                button(isoX+column-arrowWidth*unit,py,arrowWidth*unit,rowH*unit,"MORE",id,nil,1,surface and 15 or 8)
                 values[id] = label(sx+arrowWidth*unit,py+(surface and 13 or 7)*unit,(valueWidth-2*arrowWidth)*unit,
                     (surface and 28 or 17)*unit,surface and 20 or 10,"",ink,true)
                 rows[#rows+1] = target
@@ -441,16 +489,16 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
             if action == "exposureHelp" then action = target.step end
             info:SetText(FText(exposure.help(currentConfig,action,target and target.step)))
         end
-        local footerY = top+ph-68*unit
-        local footerWidth,footerHeight=surface and 282 or 134,surface and 37 or 24
-        local _,_,backTarget=button(innerX,footerY,footerWidth*unit,footerHeight*unit,"BACK TO SETTINGS","exposureBack",nil,nil,surface and 20 or nil,"back")
-        local _,_,finderTarget=button(innerX+innerW-footerWidth*unit,footerY,footerWidth*unit,footerHeight*unit,
-            "OPEN VIEWFINDER","finder",nil,nil,surface and 20 or nil,"finder")
+        local footerY = surface and 493 or top+ph-68*unit
+        local footerWidth,footerHeight=surface and 440 or 134,surface and 43 or 24
+        local finderWidth=surface and 488 or footerWidth
+        local _,_,backTarget=button(innerX,footerY,footerWidth*unit,footerHeight*unit,"BACK TO SETTINGS","exposureBack",nil,nil,surface and 24 or nil)
+        local _,_,finderTarget=button(innerX+innerW-finderWidth*unit,footerY,finderWidth*unit,footerHeight*unit,
+            "OPEN VIEWFINDER","finder",nil,nil,surface and 24 or nil,"finder")
         rows[#rows+1]=backTarget
         rows[#rows+1]=finderTarget
         local notice = label(innerX,footerY-(surface and 36 or 22)*unit,surface and column or innerW,
             (surface and 30 or 18)*unit,surface and 17 or 9,"",gold)
-        local hint = label(innerX,footerY+43*unit,innerW,(surface and 24 or 16)*unit,surface and 16 or 8,"",quiet)
         function ui.notice(value) notice:SetText(FText(value)) end
         function ui.update(_,_,_,_,_,config,controller)
             currentConfig = config
@@ -460,8 +508,6 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
             values.maxISO:SetText(FText(tostring(config.isos[config.maxISO])))
             values.minShutter:SetText(FText(config.speedText(config.speeds[config.minShutter])))
             updateContext()
-            hint:SetText(FText(controller and "D-PAD   Navigate / adjust       A   Select       B   Back"
-                or "ARROWS   Navigate / adjust       ENTER   Select       TAB   Next control"))
         end
         function ui.moveExposureFocus(direction)
             local index
@@ -502,6 +548,24 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         local title=label(36,354,345,50,38,'',ink)
         local detail=label(38,408,342,40,20,'',quiet);detail:SetAutoWrapText(true)
         local panels,values={},{ }
+        local creditPage=1
+        local creditHeading,creditCount,creditLines
+        local showingAbout=false
+        local labelVersion=label(480,396,504,44,23,"",quiet,true)
+        local function drawCredits()
+            local page=about.pages[creditPage]
+            creditHeading:SetText(FText(page[1]))
+            creditCount:SetText(FText(creditPage.." / "..#about.pages))
+            for i,line in ipairs(creditLines) do
+                local row=page[i+1]
+                line.role:SetText(FText(row and row[1] or ""))
+                line.credit:SetText(FText(row and row[2] or ""))
+            end
+        end
+        function ui.pageCredits(step)
+            creditPage=(creditPage-1+step)%#about.pages+1
+            drawCredits()
+        end
         local function action(y,text,action,card,step)
             return button(416,y,568,46,text,action,card,step,25)
         end
@@ -514,11 +578,12 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
             panels[i]=add('CanvasPanel',0,0,w,h)
             activeParent=panels[i]
             if card=='photos' then
-                action(148,'OUTPUT FORMAT','outputOpen')
-                label(416,211,568,23,18,'PHOTO FOLDER',quiet)
-                action(239,'OPEN FOLDER','openPhotos')
-                action(293,'CHOOSE FOLDER','choosePhotos')
-                action(347,'RESTORE DEFAULT FOLDER','resetPhotos')
+                action(148,'PLAYBACK','playback',i)
+                action(202,'OUTPUT FORMAT','outputOpen')
+                label(416,258,568,23,18,'PHOTO FOLDER',quiet)
+                action(285,'OPEN FOLDER','openPhotos')
+                action(339,'CHOOSE FOLDER','choosePhotos')
+                action(393,'RESTORE DEFAULT FOLDER','resetPhotos')
             elseif card=='lens' then
                 cycle(i)
                 values.dof=action(219,'','dofBoost',nil,1)
@@ -534,6 +599,21 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
                 values.grid=action(325,'','grid')
             elseif card=='exposure' then
                 action(174,'EXPOSURE SETTINGS','exposureOpen')
+                values.flash=action(240,'','flash',i)
+            elseif card=='about' then
+                creditHeading=label(36,147,790,39,28,'',gold)
+                creditCount=label(850,147,134,39,23,'',quiet,true)
+                creditLines={}
+                for line=1,5 do
+                    local y=190+(line-1)*38
+                    creditLines[line]={
+                        role=label(36,y,290,34,22,'',quiet),
+                        credit=label(332,y,652,34,22,'',ink),
+                    }
+                end
+                button(36,396,194,44,'PREVIOUS','credits',i,-1,21)
+                button(242,396,194,44,'NEXT','credits',i,1,21)
+                drawCredits()
             end
             activeParent=nil
         end
@@ -558,6 +638,13 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
             paint(values.rotateTarget)
             values.rotate:SetColorAndOpacity({SpecifiedColor=square and quiet or ink,ColorUseRule=0})
             local card=cards[selected];local data=content[card]
+            local showingCredits=card=='about'
+            showingAbout=showingCredits
+            ue.call(widgetPath..'SetVisibility',artClip,showingCredits and 2 or 3)
+            ue.call(widgetPath..'SetVisibility',title,showingCredits and 2 or 3)
+            ue.call(widgetPath..'SetVisibility',detail,showingCredits and 2 or 3)
+            labelVersion:SetText(FText(showingCredits and data[1] or ''))
+            if showingCredits then return end
             local defaults={photos='folder',lens='lens50',film='neutral',frame='frame2',subjects='subject1',exposure='exposure'}
             local nextArt=card=='exposure' and 'exposure' or data[3] or defaults[card]
             if nextArt~=artName then
@@ -574,6 +661,7 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
             values.rotate:SetText(FText(square and 'SQUARE FRAME' or portrait and 'SET LANDSCAPE' or 'SET PORTRAIT'))
             values.reticle:SetText(FText('RETICLE    '..reticle:upper()))
             values.grid:SetText(FText(config.grid and 'THIRDS GRID ON' or 'THIRDS GRID OFF'))
+            values.flash:SetText(FText(config.flash and 'FLASH ON' or 'FLASH OFF'))
         end
         function ui.notice(value)
             notice:SetText(FText(value or ''))
@@ -581,7 +669,7 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         end
         function ui.tick(now)
             artNow=now
-            if not artName then return end
+            if not artName or showingAbout then return end
             if not ue.valid(artTexture) then
                 artTexture=texture('Studio/'..artName)
                 artwork:SetBrushFromTexture(artTexture,false)
@@ -634,10 +722,10 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         tile.back = block(px,py,tileW,tileH,color(.049,.067,.056))
         tile.rule = block(px,py,2*unit,tileH,color(.21,.27,.21))
         block(px+2*unit,py+1*unit,tileW-3*unit,20*unit,color(.030,.047,.039))
-        local icon = card == "subjects" and "subject" or card
+        local icon = card == "subjects" and "subject" or card == "about" and "finder" or card
         glyph(icon,px+9*unit,py+5*unit,12*unit)
         label(px+27*unit,py+5*unit,tileW-34*unit,17*unit,9,("%02d  %s"):format(i,card:upper()),quiet)
-        do
+        if card~="about" then
             local clip = add("CanvasPanel",px+(tileW-cellW)/2,py+19*unit,cellW,cellH)
             ue.call(widgetPath.."SetClipping",clip,1)
             tile.image = add("Image",0,0,8*cellW,6*cellH,clip)
@@ -648,13 +736,19 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
             tile.value = label(innerX,py+110*unit,innerW,20*unit,14,"",ink,true)
             tile.detail = label(innerX,py+134*unit,innerW,17*unit,8.5,"",quiet,true)
             button(innerX,py+156*unit,innerW,21*unit,"OUTPUT SETTINGS","outputOpen",i)
-            button(innerX,py+181*unit,innerW,21*unit,"OPEN FOLDER","openPhotos",i,nil,nil,"photos")
-            button(innerX,py+206*unit,innerW,21*unit,"CHOOSE FOLDER","choosePhotos",i,nil,nil,"photos")
+            button(innerX,py+181*unit,innerW,21*unit,"OPEN FOLDER","openPhotos",i,nil,nil)
+            button(innerX,py+206*unit,innerW,21*unit,"CHOOSE FOLDER","choosePhotos",i,nil,nil)
             button(innerX,py+231*unit,innerW,21*unit,"RESET FOLDER","resetPhotos",i)
         elseif card == "exposure" then
             tile.value = label(innerX,py+110*unit,innerW,20*unit,13,"",ink,true)
             tile.detail = label(innerX,py+134*unit,innerW,17*unit,8.5,"",quiet,true)
             button(innerX,py+156*unit,innerW,21*unit,"EDIT EXPOSURE","exposureOpen",i)
+            tile.flash=button(innerX,py+181*unit,innerW,21*unit,"","flash",i)
+        elseif card=="about" then
+            tile.value=label(innerX,py+45*unit,innerW,22*unit,13,"",gold,true)
+            tile.detail=label(innerX,py+70*unit,innerW,24*unit,10,"",quiet,true)
+            label(innerX,py+103*unit,innerW,110*unit,9,
+                "Audio credits in Assets/Sounds/Credits.txt",ink,true)
         else
             tile.value = stepper(innerX,py+108*unit,innerW,card == "film" and 9.5 or card == "subjects" and 12 or 14,"step",i)
             tile.detail = label(innerX,py+135*unit,innerW,18*unit,8.5,"",quiet,true)
@@ -672,9 +766,9 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
                 glyph("reticle",innerX+3*unit,py+181*unit,11*unit)
                 label(innerX+20*unit,py+181*unit,innerW-20*unit,13*unit,8,"RETICLE",quiet)
                 tile.reticle = stepper(innerX,py+194*unit,innerW,9.5,"reticle",i)
-                tile.grid = button(innerX,py+223*unit,innerW,21*unit,"","grid",i,nil,nil,"frame")
+                tile.grid = button(innerX,py+223*unit,innerW,21*unit,"","grid",i,nil,nil)
             elseif card == "subjects" then
-                button(innerX,py+156*unit,innerW,21*unit,"PLACE SUBJECT","select",i,nil,nil,"subject")
+                button(innerX,py+156*unit,innerW,21*unit,"PLACE SUBJECT","select",i,nil,nil)
                 ui.addControlRow(px+tileW/2,py+185*unit,innerW,{
                     {"placeStart",0,"Shortcut",binds.token("placeStart")},
                 },nil,false,.85)
@@ -684,7 +778,7 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
 
     local footerGap = 8*unit
     local backW, keyW, finderW = 126*unit, 86*unit, 134*unit
-    button(innerX,footerY,backW,24*unit,"BACK TO CAMERA","close",nil,nil,nil,"back")
+    button(innerX,footerY,backW,24*unit,"BACK TO CAMERA","close",nil,nil,nil)
     button(innerX+backW+footerGap,footerY,keyW,24*unit,"KEYBINDS","keybinds",nil,nil,nil,"keybinds")
     button(innerX+innerW-finderW,footerY,finderW,24*unit,
         "OPEN VIEWFINDER","finder",nil,nil,nil,"finder")
@@ -723,6 +817,7 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
         rotate:SetColorAndOpacity({SpecifiedColor=square and quiet or ink,ColorUseRule=0})
         tiles.frame.reticle:SetText(FText(reticle))
         tiles.frame.grid:SetText(FText(config.grid and "THIRDS GRID ON" or "THIRDS GRID OFF"))
+        tiles.exposure.flash:SetText(FText(config.flash and "FLASH ON" or "FLASH OFF"))
         tiles.lens.scaling:SetText(FText(content.lens[4] and "AIM SCALING ON" or "AIM SCALING OFF"))
         tiles.lens.dofMultiplier:SetText(FText(config.dofStrengths[config.dofBoost].."x"))
         tiles.film.filmInfo:SetText(FText(captureConfig and not captureConfig.outputs[captureConfig.format].png

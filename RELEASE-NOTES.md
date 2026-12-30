@@ -1,22 +1,25 @@
-# VHOLUME Photo Camera v1.1.3
+# VHOLUME Photo Camera v1.1.4
 
-Changes since v1.1.2
+Light up close-up shots with a hotshoe flash and review photos on the back of your camera.
 
-## Performance
+## Flash and playback
 
-- Optimized the camera model and arm animations.
-- Reduced stuttering when equipping the camera, raising the viewfinder and opening Camera Settings.
-- Reduced the delay when saving your first photo on Windows.
-- Improved performance while saving DNG photos on Windows.
+- Press **H** to toggle the flash. A **FLASH** indicator appears in the viewfinder.
+- Open **Camera Settings → Photos → Playback** to browse your photo folder, starting with the most recent shot. Use the left arrow for newer photos and the right arrow for older ones.
+- Photo previews load in the background to reduce pauses between shots.
 
-## Bug fixes
+## Camera handling
 
-- Fixed a memory leak that occurred while moving with the camera equipped.
-- Fixed garbled text in Camera Settings after changing levels or resizing the game window.
+- The camera now leans into turns and wall runs and stays steadier during slides.
+- Added subtle grip adjustments and more variation between strides.
+- Reduced camera clipping against the player’s legs and sudden shifts near walls.
+- Improved motion blur in long exposures.
 
-## Known issues
+## Sound
 
-- Brief stutters can still occur while moving, leaving Camera Settings or equipping the camera immediately after loading.
-- We’re investigating reports of a crash when changing levels after extended play.
+- Added distinct sounds for camera controls, menu buttons and tab changes. Repeated clicks and dial turns now vary slightly in pitch.
 
-The memory fix requires the included experimental UE4SS update. See the [upgrade guide](GUIDE.md). Proton support is experimental and hasn’t been tested in-game for this build.
+## Camera Settings
+
+- Added an **About** tab with the mod version and credits.
+- Fixed overlapping text in Keybinds and kept the controls in place across tabs.

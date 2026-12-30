@@ -1,6 +1,6 @@
 # VHOLUME Photo Camera - Proton
 
-**1.1.3** / Experimental Steam Proton build
+**1.1.4** / Experimental Steam Proton build
 
 The supported Linux use case is the Windows Steam edition of VHOLUME running through **Proton with its default Vulkan-backed renderer**: DXVK for DirectX 11 or VKD3D-Proton for DirectX 12. Use a Vulkan-capable graphics driver supported by your chosen Proton version. WineD3D and standalone Wine are outside the support target. This package does not replace your graphics driver, Proton or its renderers, and does not force a graphics API.
 
@@ -33,7 +33,11 @@ The native DNG converter is bundled and built from the same C# source as Windows
 
 EXR and DNG contain rendered linear HDR RGB before film grading and grain. Focus blur, rendered exposure and motion are baked in; these are not sensor-mosaic RAW files. PNG includes the selected film look and grain. HDR data does not guarantee detail that the game's renderer did not produce.
 
-## Feature parity
+## Playback
+
+The Steam launch wrapper also handles playback. With Python Pillow installed, it caches reduced JPEG previews for PNG and JPEG images. Otherwise it returns the original files. EXR uses the original file.
+
+## Shared features
 
 Capture settings, native sizing, output controls, rendering, exposure, focus, film, motion captures, controls, subjects and the RAW queue are shared with Windows. Only the photo-folder and helper-launch Lua adapters differ. Both packages use the current game resolution and leave display settings unchanged.
 

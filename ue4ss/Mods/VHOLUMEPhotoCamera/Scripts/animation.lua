@@ -9,7 +9,7 @@ return function(ue, ui, canvas, unit, dpi, art)
         mode = "mode", walk = "walk", dof = "dof", frame = "frame", shutter = "shoot",
         raise = "finder", lower = "finder", stow = "stow", saved = "shoot",
     }
-    local transition, lensTurn, focusPulse, shutter, notice
+    local transition, lensTurn, focusPulse, shutter, notice, flash
     local scale = unit / dpi
 
     local function opacity(element, alpha)
@@ -43,6 +43,7 @@ return function(ue, ui, canvas, unit, dpi, art)
                 or { R = .94, G = .61, B = .34, A = 1 })
             focusPulse = now
         end
+        if effect=="flash" and ui.flash then flash=now end
         if effect == "shutter" and ui.curtain then
             shutter = now
             ue.call(widget .. "SetVisibility", ui.curtain, 3)
@@ -78,6 +79,11 @@ return function(ue, ui, canvas, unit, dpi, art)
                 ui.focusRing:SetColorAndOpacity({ R = 1, G = 1, B = 1, A = 1 })
                 focusPulse = nil
             end
+        end
+        if flash then
+            local t=math.min(1,math.max(0,(now-flash)/.16))
+            opacity(ui.flash,.65*(1-t)^2)
+            if t==1 then flash=nil end
         end
         if shutter then
             local t = math.min(1, math.max(0, (now - shutter) / .15))

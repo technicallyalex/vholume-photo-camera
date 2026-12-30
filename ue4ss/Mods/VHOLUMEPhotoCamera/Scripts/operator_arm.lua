@@ -178,8 +178,8 @@ return function(ue,active,h,root,configure,prepareOnly)
     skinTo(hand,h.pose,true)
     ue.call(scene..'SetVisibility',h.mesh,false,false)
     local last,lastGrip,lastInspect,lastLift=h.pose,1,0,0
-    local function unchanged(pose)
-        for _,name in ipairs(data.bones) do
+    local function unchanged(pose,bones)
+        for name in pairs(bones) do
             local a,b=last[name],pose[name]
             local p,t=a.Translation,b.Translation
             local q,r=a.Rotation,b.Rotation
@@ -188,13 +188,16 @@ return function(ue,active,h,root,configure,prepareOnly)
         end
         return true
     end
-    h.updateArm=function(pose,grip,inspect,lift)
+    local lastShift=0
+    h.updateArm=function(pose,grip,inspect,lift,shift)
         assert(ue.valid(arm) and ue.valid(glove),'Operator mesh left the world')
-        if unchanged(pose) then return end
-        place(pose)
-        skinTo(sleeve,pose)
-        if grip~=lastGrip or inspect~=lastInspect or lift~=lastLift then
+        if not unchanged(pose,sleeve.basis) then
+            place(pose)
+            skinTo(sleeve,pose)
+        end
+        if shift~=lastShift or grip~=lastGrip or inspect~=lastInspect or lift~=lastLift then
             skinTo(hand,pose)
+            lastShift=shift
             lastGrip,lastInspect,lastLift=grip,inspect,lift
         end
         last=pose

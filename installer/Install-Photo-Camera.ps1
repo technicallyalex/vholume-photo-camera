@@ -6,9 +6,23 @@ $modName = 'VHOLUMEPhotoCamera'
 $exeName = 'VHOLUME-Win64-Shipping.exe'
 $modZip = Join-Path $PSScriptRoot 'VHOLUME-Photo-Camera.zip'
 $loaderZip = Join-Path $PSScriptRoot 'UE4SS_v4.0.0-83-gbe802251-PhotoCamera.zip'
-$modHash = '0A67CCC7E7535E0FE07B7A813F4CA585E83E448BD40F8EAA1BD45BE849CA6C7C'
+$modHash = '7D6E26AF2F87BF5538AB28E97F52C4D817DD9BDC026356143A16F711CBC4B736'
 $loaderHash = '4A4D69F6F9E3C1C2329AA631C7DA0DF01A26EEA7039ABA54E1ACB7A3AB0C927E'
 $loaderDllHash = '153FEF0C67B27CAE93B82C89A5B70429F7BCDAB6F30D49E5E0E6D1B763140543'
+
+function Move-CameraDirectory([string]$source, [string]$destination) {
+    # A scanner can briefly hold a freshly copied directory open.
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            [IO.Directory]::Move($source, $destination)
+            return
+        } catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($attempt -ge 5 -or ($cause.HResult -band 65535) -notin 5, 32, 33) { throw }
+            Start-Sleep -Milliseconds 150
+        }
+    }
+}
 
 function Find-GameBin([string]$path) {
     if ([string]::IsNullOrWhiteSpace($path)) { return }
@@ -105,7 +119,7 @@ function Install-PhotoCamera([string]$bin) {
             (Test-Path -LiteralPath (Join-Path $bin 'UE4SS.dll')) -or (Test-Path -LiteralPath (Join-Path $bin 'xinput1_3.dll')))) {
         throw "Found a partial or custom UE4SS installation in $bin. Use the manual install steps for this setup."
     }
-    Write-Host "Installing Photo Camera 1.1.3 in $bin"
+    Write-Host "Installing Photo Camera 1.1.4 in $bin"
     $ini = Join-Path $loader 'UE4SS-settings.ini'
     $legacy = $false
     foreach ($path in $proxy,$core,$ini) {
@@ -176,12 +190,12 @@ function Install-PhotoCamera([string]$bin) {
             }
         }
         if (Test-Path -LiteralPath $destination) {
-            [IO.Directory]::Move($destination, $backup)
+            Move-CameraDirectory $destination $backup
             $movedOld = $true
         }
-        [IO.Directory]::Move($pending, $destination)
+        Move-CameraDirectory $pending $destination
     } catch {
-        if ($movedOld) { [IO.Directory]::Move($backup, $destination) }
+        if ($movedOld) { Move-CameraDirectory $backup $destination }
         foreach ($file in $created) { [IO.File]::Delete($file) }
         foreach ($entry in $saved) { [IO.File]::Move($entry.from,$entry.to) }
         throw

@@ -1,0 +1,183 @@
+VHOLUME Photo Camera | Audio credits
+Variations/<cue>-1 through -4 use the credits for Sounds/<cue>.mp4 below. Edits include pitch and speed shifts of up to 1.5%.
+Edits: trimming, mono conversion, level matching, fades and AAC encoding. Retain the applicable credits with the audio.
+
+Sounds/equip.mp4   /   cloth-03
+Foley - Cotton clothes rustling - Fabric movement sound.wav by khenshom   /   CC0 1.0
+https://freesound.org/people/khenshom/sounds/481075/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/stow.mp4   /   cloth-09
+Foley - Jeans - Rustling - Fabric movement sound.wav by khenshom   /   CC0 1.0
+https://freesound.org/people/khenshom/sounds/481081/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/raise.mp4   /   metal-03
+briefcase latch open close click.wav by rsellick   /   CC0 1.0
+https://freesound.org/people/rsellick/sounds/545521/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/lower.mp4   /   metal-02
+briefcase latch open close click.wav by rsellick   /   CC0 1.0
+https://freesound.org/people/rsellick/sounds/545521/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/saved.mp4   /   tone-06
+Original synthesized autofocus tone by VHOLUME Photo Camera
+
+Sounds/focus.mp4   /   focus-08
+SLR Camera shutter and film advance by gravity_proof   /   CC0 1.0
+https://freesound.org/people/gravity_proof/sounds/635922/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/mode.mp4   /   metal-05
+Metal Click.wav by Sheyvan   /   CC0 1.0
+https://freesound.org/people/Sheyvan/sounds/475195/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/aperture.mp4   /   dial-17
+Kamera, kinofilmikamera / Camera, photo camera, film, shots, shutter, click, various speed, adjusting aperture, winding film, interior (Nikon FA-2) by YleArkisto   /   CC BY 4.0
+https://freesound.org/people/YleArkisto/sounds/340740/
+https://creativecommons.org/licenses/by/4.0/
+
+Sounds/shutter.mp4   /   shutter-47
+nikon f3 with motordrive.wav by tim.kahn   /   CC BY 4.0
+https://freesound.org/people/tim.kahn/sounds/155756/
+https://creativecommons.org/licenses/by/4.0/
+
+Sounds/af_lock.mp4   /   af_lock-01
+Old SLR film camera handling sounds by khenshom   /   CC0 1.0
+https://freesound.org/people/khenshom/sounds/516487/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/af_miss.mp4   /   af_miss-01
+Minolta Camera Shutter.wav by ThunderQuads   /   CC0 1.0
+https://freesound.org/people/ThunderQuads/sounds/467186/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/dof.mp4   /   dof-01
+Minolta Camera Shutter.wav by ThunderQuads   /   CC0 1.0
+https://freesound.org/people/ThunderQuads/sounds/467186/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/lens.mp4   /   lens-02
+Old SLR manual lens - Taking out and putting back in camera by khenshom   /   CC0 1.0
+https://freesound.org/people/khenshom/sounds/516490/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/frame.mp4   /   leather-07
+Leather Jacket Wooshes by jtnewlin13   /   CC0 1.0
+https://freesound.org/people/jtnewlin13/sounds/349863/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/walk.mp4   /   walk-02
+Old SLR film camera handling sounds by khenshom   /   CC0 1.0
+https://freesound.org/people/khenshom/sounds/516487/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/fine.mp4   /   focus-13
+DSLR Camera Sounds by Rvgerxini   /   CC0 1.0
+https://freesound.org/people/Rvgerxini/sounds/571483/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/speed.mp4   /   knob-03
+Metal rotary knob by stephan   /   Public domain
+https://commons.wikimedia.org/wiki/File:Metal_rotary_knob.ogg
+https://commons.wikimedia.org/wiki/File:Metal_rotary_knob.ogg#Licensing
+
+Sounds/iso.mp4   /   metal-07
+Snap buttons by vintage2005   /   CC0 1.0
+https://freesound.org/people/vintage2005/sounds/459583/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/exposure.mp4   /   aperture-03
+SLR Camera shutter and film advance by gravity_proof   /   CC0 1.0
+https://freesound.org/people/gravity_proof/sounds/635922/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/autoiso.mp4   /   plastic-01
+Button Clicking 5 (Single) by Sheyvan   /   CC0 1.0
+https://freesound.org/people/Sheyvan/sounds/494495/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/ratio.mp4   /   frame-02
+Old SLR film camera film advance lever and shutter button click by khenshom   /   CC0 1.0
+https://freesound.org/people/khenshom/sounds/516486/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/film.mp4   /   advance-11
+Nikon FM Shutter 125 Crank and Shot 2 by joshuaempyre   /   CC BY 4.0
+https://freesound.org/people/joshuaempyre/sounds/396090/
+https://creativecommons.org/licenses/by/4.0/
+
+Sounds/open.mp4   /   mode-02
+Old SLR film camera film advance lever and shutter button click by khenshom   /   CC0 1.0
+https://freesound.org/people/khenshom/sounds/516486/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/navigate.mp4   /   focus-21
+Movement of an Old DSLR Camera by CUeckermann   /   CC BY 3.0
+https://freesound.org/people/CUeckermann/sounds/444821/
+http://creativecommons.org/licenses/by/3.0/
+
+Sounds/select.mp4   /   focus-07
+Button click edit by VHOLUME Photo Camera. Gain raised by 4 dB, with 38 ms of lead-in and 120 ms of trailing silence.
+SLR Camera shutter and film advance by gravity_proof   /   CC0 1.0
+https://freesound.org/people/gravity_proof/sounds/635922/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/close.mp4   /   metal-06
+Snap buttons by vintage2005   /   CC0 1.0
+https://freesound.org/people/vintage2005/sounds/459583/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/start.mp4   /   cloth-02
+Foley - Cotton clothes rustling - Fabric movement sound.wav by khenshom   /   CC0 1.0
+https://freesound.org/people/khenshom/sounds/481075/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/place.mp4   /   plastic-02
+Satisfying Plastic Handle Unlock by LordForklift   /   CC0 1.0
+https://freesound.org/people/LordForklift/sounds/448393/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/rotate.mp4   /   plastic-03
+Satisfying Plastic Handle Unlock by LordForklift   /   CC0 1.0
+https://freesound.org/people/LordForklift/sounds/448393/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/pose.mp4   /   plastic-05
+Plastic Hit 1.wav by bellick   /   CC0 1.0
+https://freesound.org/people/bellick/sounds/151470/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/undo.mp4   /   glass-06
+Glass Slide 8 by WasabiWielder   /   CC0 1.0
+https://freesound.org/people/WasabiWielder/sounds/323422/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/finish.mp4   /   leather-04
+Leather Movement by EminYILDIRIM   /   CC0 1.0
+https://freesound.org/people/EminYILDIRIM/sounds/536087/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Sounds/Timed/   /   F3 + long-10
+VHOLUME Photo Camera | Shutter audio
+
+Regular shutter and timed shutter opening, closing and film advance
+"nikon f3 with motordrive.wav" by tim.kahn
+https://freesound.org/people/tim.kahn/sounds/155756/
+
+Timed shutter center texture
+"Kamera, kinofilmikamera / Camera, photo camera, film, shots, shutter, click, various speed, adjusting aperture, winding film, interior (Nikon FA-2)" by YleArkisto
+https://freesound.org/people/YleArkisto/sounds/340740/
+
+Both recordings and these sound edits are licensed under Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/
+Edits include trimming, level matching, crossfading, looping, timing changes and encoding. The two shortest timed shots use only the F3 recording. Retain these credits when redistributing the sound files.
+
+Sounds/tab.mp4   /   metal-04
+Metal Click.wav by Sheyvan   /   CC0 1.0
+https://freesound.org/people/Sheyvan/sounds/475195/
+https://creativecommons.org/publicdomain/zero/1.0/
+Tab switch edit by VHOLUME Photo Camera. Gain raised by 7 dB, with 38 ms of lead-in and 120 ms of trailing silence.

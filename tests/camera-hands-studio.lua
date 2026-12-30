@@ -51,6 +51,7 @@ function ue.call(path,receiver,...)
     elseif fn=='GetCameraLocation' then return {X=0,Y=0,Z=0}
     elseif fn=='GetCameraRotation' then return {Pitch=0,Yaw=0,Roll=0}
     elseif fn=='GetFOVAngle' then return 36
+    elseif fn=='SetVectorParameterValue' and args[1]=='TintColorAndOpacity' then receiver.tint=args[2]
     elseif fn=='SetTextureParameterValue' then
         if failDetach and args[1]=='SlateUI' and args[2]==nil then error('injected display detach failure') end
         receiver.texture=args[2]
@@ -118,6 +119,13 @@ assert(shown[0]==false and shown[1]==true and shown[2]==true and shown[3]==false
 print('PASS: right-hand grip and sleeve, opaque material, hidden left arm, preserved arm lengths, finger curl and unchanged reference rig.')
 
 local s=dofile(scripts..'studio_screen.lua')(ue,pose)
+-- Pressing 6 from stowed completes the inspection blend before the hand stops.
+local direct={inspectAmount=1,inspectorLens=node('inspection lens')}
+direct.inspectorLens.PostProcessSettings={}
+s.focus(a,direct,29.7)
+near(direct.inspectorLens.PostProcessSettings.DepthOfFieldFocalDistance,26.91)
+s.focus(a,direct,32)
+near(direct.inspectorLens.PostProcessSettings.DepthOfFieldFocalDistance,29.21)
 local origin={X=0,Y=0,Z=0};local front={Pitch=0,Yaw=180,Roll=0}
 local x,y=s.hit(origin,{X=1,Y=0,Z=0},{X=20,Y=0,Z=0},front)
 near(x,512);near(y,288)
@@ -139,7 +147,30 @@ assert(a.pc.target==a.viewmodel.inspector)
 assert(a.viewmodel.actor.owner==a.viewmodel.inspector,'OnlyOwnerSee body is invisible to the Studio inspection view')
 assert(a.viewmodel.displayMaterial.texture==ui.renderer.target)
 assert(ui.mapPointer(640,360)==nil,'click accepted during inspection movement')
-vm.tick(a,1.32,false)
+local lens=a.viewmodel.inspectorLens.PostProcessSettings
+local function checkLight(t)
+    near(a.viewmodel.inspectorLens.PostProcessBlendWeight,t*t)
+    local tint=a.viewmodel.displayMaterial.tint
+    near(tint.R,.4+.6*t);near(tint.G,tint.R);near(tint.B,tint.R)
+end
+checkLight(0)
+assert(lens.bOverride_VignetteIntensity and lens.VignetteIntensity==0)
+assert(lens.bOverride_DepthOfFieldFocalDistance and lens.DepthOfFieldFocalDistance==0)
+local function blurFraction()
+    local focal=.5*lens.DepthOfFieldSensorWidth/math.tan(math.rad(18))
+    return focal*focal/(lens.DepthOfFieldFstop*(10*lens.DepthOfFieldFocalDistance-focal)*.72)
+end
+vm.tick(a,1.07,false);near(blurFraction(),.15625)
+vm.tick(a,1.14,false);near(blurFraction(),.5);checkLight(.5)
+vm.closeStudio(a,1.14);a.studio=nil
+vm.tick(a,1.21,false);near(blurFraction(),.5*(1-.15625));checkLight(.5*(1-.15625))
+a.studio=ui
+assert(vm.attachStudio(a,ui,rect,1.21))
+checkLight(.5*(1-.15625))
+vm.tick(a,1.21,false);near(blurFraction(),.5*(1-.15625))
+vm.tick(a,1.52,false)
+near(blurFraction(),1);near(lens.DepthOfFieldFocalDistance,29.21)
+checkLight(1)
 assert(not a.viewmodel.actor.hidden)
 x,y=ui.mapPointer(640,360);near(x,512);near(y,288)
 assert(ui.mapPointer(0,0)==nil)
@@ -150,13 +181,19 @@ local nextUI={widget=node('Output'),worldSurface=true,renderer={target=node('nex
 assert(vm.attachStudio(a,nextUI,rect,2))
 assert(a.viewmodel.inspector==inspector and not a.viewmodel.inspectMove,'page change restarted inspection')
 ui.releaseSurface();assert(a.viewmodel.displayMaterial.texture==nextUI.renderer.target,'old page detached the new screen')
-a.raised=true;a.camera=node('photo camera')
+a.raised=true;a.camera=node('photo camera');a.lens=node('photo lens')
 vm.play(a,'raise',2);vm.tick(a,2.52,false)
 assert(not vm.ready(a),'shutter accepted during Studio inspection')
 vm.closeStudio(a,3);a.studio=nil
 assert(a.pc.target==a.camera and ue.valid(inspector),'photo view not restored, or outgoing camera destroyed during blend')
 assert(a.viewmodel.actor.owner==a.camera,'finder ownership was not restored')
+vm.tick(a,3.14,false);near(blurFraction(),.5)
+checkLight(.5);near(a.lens.PostProcessBlendWeight,.5)
 vm.tick(a,3.33,false);assert(vm.ready(a) and a.viewmodel.actor.hidden)
+checkLight(0);near(a.lens.PostProcessBlendWeight,1)
+print('PASS: settings light, lens blend and LCD tint stay continuous through reversals.')
+assert(lens.DepthOfFieldFocalDistance==0,'settings focus survived the return to the finder')
+print('PASS: Camera Settings lens blur eases in and out and releases focus at the finder.')
 failDetach=true
 local replacement=node('replacement pawn');a.pc.pawn=replacement
 local bodyActor=a.viewmodel.actor
@@ -194,8 +231,31 @@ local exposure=dofile(scripts..'exposure.lua')
 local binds=dofile(scripts..'bindings.lua')(ue,function() end,exposure)
 local config=dofile(scripts..'capture_settings.lua')()
 local buildStudio=dofile(scripts..'studio_ui.lua')
-local cards={'photos','lens','film','frame','exposure','subjects'}
+local cards={'photos','lens','film','frame','exposure','subjects','about'}
 local adds=viewportAdds
+-- Every Keybinds group must use the same control coordinates, including
+-- the short Wheel list. Test the actual hit boxes, not just the text.
+for i=1,#binds.groups do
+    local keys=buildStudio(ue,node('controller'),rect,'assets/',binds,cards,i,false,
+        false,exposure,false,config,{width=1024,height=576,dpi=1})
+    keys.keyStatus(nil,nil,nil,false)
+    for j=1,#binds.groups do
+        local tab=keys.pointer(32+(j-1)*193+90,100,true)
+        assert(tab and tab.action=='bindPage' and tab.step==j)
+    end
+    assert(keys.pointer(80,512,true).action=='bindBack')
+    assert(keys.pointer(880,512,true).action=='bindReset')
+    for row=1,#binds.groups[i]-1 do
+        local hit=keys.pointer(120,151+(row-1)*34,true)
+        assert(hit and hit.action=='bindKey' and hit.step==binds.groups[i][row+1][1])
+    end
+    keys.keyStatus(binds.groups[i][#binds.groups[i]][1],nil,nil,false)
+    assert(not keys.pointer(120,455,true),'A binding overlaps the status line')
+    keys.keyStatus(nil,'Confirm to restore all Photo Mode keybinds.',true,false)
+    assert(keys.pointer(880,512,true).action=='bindReset')
+    keys.close()
+end
+print('PASS: all five Keybinds groups share fixed tabs, rows and footer controls.')
 for _,page in ipairs({'main','output','exposure','keys'}) do
     local pageUI=buildStudio(ue,node('controller'),rect,'assets/',binds,cards,page=='keys' and 1 or nil,false,
         page=='exposure',exposure,page=='output',config,{width=1024,height=576,dpi=1})
@@ -204,6 +264,13 @@ for _,page in ipairs({'main','output','exposure','keys'}) do
     local focused=pageUI.focused()
     pageUI.visible(false);pageUI.visible(true);assert(pageUI.focused()==focused)
     if pageUI.tick then pageUI.tick(3) end
+    if page=='keys' or page=='exposure' then
+        for _,controller in ipairs({false,true}) do
+            if page=='keys' then pageUI.keyStatus(nil,nil,nil,controller)
+            else pageUI.update(nil,nil,nil,nil,nil,exposure,controller) end
+            pageUI.renderer.tick(3)
+        end
+    end
     if page=='output' then
         pageUI.update(nil,nil,nil,nil,nil,nil,false)
         local function readable(n)
@@ -215,7 +282,8 @@ for _,page in ipairs({'main','output','exposure','keys'}) do
     end
     if page=='main' then
         local content={photos={'PNG','Photo folder'},lens={'50 mm','Focal length','lens50',true},
-            film={'Neutral','Game color'},frame={'3:2','Landscape'},subjects={'Standing','Robert'}}
+            film={'Neutral','Game color'},frame={'3:2','Landscape'},subjects={'Standing','Robert'},
+            about={'1.1.3','Photo Camera'}}
         for selected=1,#cards do
             pageUI.update(selected,content,false,false,'Optical',exposure,false)
             for i=1,#cards do
@@ -230,6 +298,33 @@ for _,page in ipairs({'main','output','exposure','keys'}) do
                 assert(not target.displayCard or target.displayCard==selected,'focus entered a hidden LCD page')
             end
         end
+        local function visibleText(node)
+            if node.visible==2 or node.visible==1 then return '' end
+            local text=node.text or ''
+            for _,child in ipairs(node.children or {}) do text=text..' '..visibleText(child) end
+            return text
+        end
+        local root=pageUI.widget.WidgetTree.RootWidget
+        local credits=dofile(scripts..'about.lua')
+        for i,rows in ipairs(credits.pages) do
+            local text=visibleText(root)
+            assert(not text:find('32 action sounds',1,true))
+            assert(text:find('1.1.3',1,true) and not text:find('Motor F3',1,true))
+            assert(text:find(rows[1],1,true))
+            assert(#rows<=6 and text:find(i..' / '..#credits.pages,1,true))
+            for line=2,#rows do
+                for _,field in ipairs(rows[line]) do assert(text:find(field,1,true),field) end
+            end
+            pageUI.renderer.tick(3+i)
+            pageUI.pageCredits(1)
+        end
+        pageUI.pageCredits(-1)
+        assert(visibleText(root):find('CC0 1.0',1,true))
+        local nextPage=pageUI.pointer(300,420,true)
+        assert(nextPage and nextPage.action=='credits' and nextPage.step==1)
+        pageUI.update(6,content,false,false,'Optical',exposure,false)
+        assert(not visibleText(root):find('1.1.3',1,true))
+        print('PASS: About version, credit pages, navigation, pointer and restored artwork.')
         local sprite
         local function findSprite(n)
             if n.kind=='Image' and n.size and n.size.X==1920 then sprite=n end
@@ -267,6 +362,15 @@ for _,page in ipairs({'main','output','exposure','keys'}) do
         pageUI.notice('')
     end
     labels(pageUI.widget.WidgetTree.RootWidget)
+    if page~='main' then
+        local back=pageUI.pointer(80,512,true)
+        assert(back and back.action==({keys='bindBack',exposure='exposureBack',output='outputBack'})[page])
+        local text=table.concat(pageUI.observedLabels,' ')
+        assert(text:find('BACK TO SETTINGS',1,true))
+        for _,tip in ipairs({'Navigate / adjust','Next control','Enter Select','Tab Focus','D-PAD   Navigate'}) do
+            assert(not text:find(tip,1,true),'Legacy footer on '..page)
+        end
+    end
     if page=='main' or page=='output' then
         local all=table.concat(pageUI.observedLabels,' ')
         assert(not all:find('VH / 35',1,true) and not all:find('Tab  Focus',1,true)
@@ -319,6 +423,8 @@ for stages=0,2 do
     if stages==2 then
         assert(not prep.work and hud.setExposure and hud.setDial and hud.setFrameNumber)
         hud.setFrameNumber(5)
+        hud.setFlash(true)
+        hud.setFlash(false)
         hud.visible(true)
     else
         assert(prep.work and not hud.setDial)

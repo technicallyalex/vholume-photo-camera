@@ -21,14 +21,14 @@ return function(scriptPath)
         local stamp = tonumber(read(ipc..'ready',30) or '')
         return stamp and math.abs(os.time()-stamp) <= 5
     end
-    local function send(action)
+    local function send(action,value)
         if pending then return false end
         sequence = sequence+1
         local id = os.time()..'-'..sequence
         local name = ipc..'request-'..id..'.txt'
         local file = io.open(name..'.tmp','wb')
         if not file then return false end
-        local written, closed = file:write(action..'\n'..selected),file:close()
+        local written, closed = file:write(action..'\n'..(value or selected)),file:close()
         if not written or not closed or not os.rename(name..'.tmp',name) then
             os.remove(name..'.tmp')
             return false
@@ -69,6 +69,25 @@ return function(scriptPath)
         local limit = utf8.offset(leaf,21)
         return limit and leaf:sub(1,limit-1)..'…' or leaf
     end
+    function photos.playback()
+        local page={folder=photos.directory(),index=1,status='LOADING PHOTOS',previews={}}
+        function page.close() page.closed=true end
+        function page.preview()
+            local file=page.files and page.files[page.index]
+            if not file then return end
+            if page.previews[file]~=nil then return page.previews[file] end
+            if not pending and not page.closed then
+                if alive() and send('Preview',page.folder..file) then
+                    pending.page,pending.file=page,file
+                else
+                    return false
+                end
+            end
+        end
+        if alive() and send('List') then pending.page=page
+        else page.status='COULD NOT READ PHOTO FOLDER' end
+        return page
+    end
     function photos.choose()
         if pending then return 'WAIT FOR THE FOLDER HELPER' end
         if not alive() then return 'USE THE LINUX STEAM LAUNCH OPTION' end
@@ -76,16 +95,35 @@ return function(scriptPath)
     end
     function photos.poll()
         if not pending then return end
-        local result = read(pending.reply,32780)
+        local result = read(pending.reply,pending.action=='List' and 8388608 or 32780)
         if not result then
             local timeout = pending.action == 'Choose' and 1800 or 90
             if os.time()-pending.time < timeout then return end
-            os.remove(pending.request);pending=nil
+            os.remove(pending.request)
+            if pending.page then
+                pending.page.status='COULD NOT READ PHOTO FOLDER'
+                pending=nil
+                return
+            end
+            pending=nil
             return 'FOLDER HELPER TIMED OUT; CHECK THE LINUX LAUNCH OPTION'
         end
         os.remove(pending.reply)
         local request = pending
         pending = nil
+        if request.action=='List' then
+            local page=request.page
+            if not result:match('^OK\n') then page.status='COULD NOT READ PHOTO FOLDER';return end
+            page.files={}
+            for name in result:gmatch('[^\r\n]+') do
+                if name~='OK' and not name:find('[/\\:%z]') then page.files[#page.files+1]=name end
+            end
+            page.status=#page.files==0 and 'NO PHOTOS IN THIS FOLDER' or nil
+            return
+        elseif request.action=='Preview' then
+            request.page.previews[request.file]=result:match('^OK\n([^\r\n]+)$') or false
+            return
+        end
         if result == 'CANCELLED' then return 'PHOTO FOLDER UNCHANGED' end
         if result == 'NO_DIALOG' then return 'INSTALL ZENITY OR KDIALOG FOR FOLDER SELECTION' end
         if result == 'NO_OPENER' then return 'INSTALL XDG-UTILS TO OPEN THE PHOTO FOLDER' end

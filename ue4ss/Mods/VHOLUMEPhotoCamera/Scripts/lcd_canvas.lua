@@ -133,7 +133,9 @@ return function(native,pc,size)
         local visible=intersection(box,clip)
         if n.kind=='Border' or n.kind=='Image' then
             if visible.w>0 and visible.h>0 then
-                local texture=n.kind=='Image' and n.texture or white
+                -- Only solid fills use a white brush. An image without a
+                -- texture must leave its background visible.
+                local texture=n.kind=='Border' and white or n.texture
                 if native.valid(texture) then
                     native.call('/Script/Engine.Canvas:K2_DrawTexture',canvas,texture,
                         {X=visible.x*pixels,Y=visible.y*pixels},{X=visible.w*pixels,Y=visible.h*pixels},

@@ -9,7 +9,8 @@ return function(ue, pose)
     local identity = {
         Rotation={X=0,Y=0,Z=0,W=1}, Translation={X=0,Y=0,Z=0}, Scale3D={X=1,Y=1,Z=1},
     }
-    local sampleInterval = 1 / 45
+    local sampleInterval = 1 / 60
+    local movingInterval = 1 / 180
 
     function motion.dimensions(rect)
         local units = math.min(rect.w / rect.columns, math.floor(3840 / math.max(rect.columns,rect.rows)))
@@ -24,6 +25,7 @@ return function(ue, pose)
     end
 
     local function sample(shot, location, rotation)
+        shot.location,shot.rotation=location,rotation
         ue.call(actorPath.."K2_SetActorLocationAndRotation",shot.actor,location,rotation,false,ue.discardHit(),true)
         ue.call(scenePath.."CaptureScene",shot.capture)
         if ue.valid(shot.rawCapture) then ue.call(scenePath.."CaptureScene",shot.rawCapture) end
@@ -111,18 +113,92 @@ return function(ue, pose)
         sample(shot,location,rotation)
     end
 
-    function motion.warmup(shot)
+    local function flashPower(shot)
+        local owner=shot.owner
+        local eye,rotation=pose(owner)
+        local pitch,yaw=math.rad(rotation.Pitch),math.rad(rotation.Yaw)
+        local reach=850
+        local xy=math.cos(pitch)*reach
+        local point={X=eye.X+xy*math.cos(yaw),Y=eye.Y+xy*math.sin(yaw),Z=eye.Z+reach*math.sin(pitch)}
+        local hit={}
+        local system=ue.object("/Script/Engine.Default__KismetSystemLibrary")
+        local distance=300
+        if system:LineTraceSingle(owner.pawn,eye,point,0,true,{owner.pawn,shot.actor},0,hit,true,black,black,0) then
+            distance=hit.Distance
+        end
+        -- Meter the center of the frame. A close wall needs much less power
+        -- than a portrait, and a distant background should stay dark.
+        local power=math.max(1400,math.min(18500,12000*(distance/300)^2))
+        return power*math.max(1,math.min(30,shot.duration/sampleInterval))
+    end
+
+    local function fire(shot)
+        local light=ue.call(actorPath.."AddComponentByClass",shot.actor,
+            ue.object("/Script/Engine.SpotLightComponent"),false,identity,false)
+        assert(ue.valid(light),"Flash unavailable")
+        shot.light=light
+        ue.call("/Script/Engine.SceneComponent:SetMobility",light,2)
+        ue.call("/Script/Engine.SceneComponent:K2_SetRelativeLocationAndRotation",light,
+            {X=12,Y=0,Z=8},{Pitch=0,Yaw=0,Roll=0},false,ue.discardHit(),true)
+        -- The flash occupies only the first sample of a timed exposure.
+        -- Compensate for its reduced weight without lighting the whole trail.
+        ue.call("/Script/Engine.LightComponent:SetIntensity",light,flashPower(shot))
+        ue.call("/Script/Engine.LightComponent:SetLightColor",light,{R=.87,G=.94,B=1,A=1},false)
+        ue.call("/Script/Engine.LocalLightComponent:SetAttenuationRadius",light,850)
+        ue.call("/Script/Engine.SpotLightComponent:SetOuterConeAngle",light,42)
+        ue.call("/Script/Engine.SpotLightComponent:SetInnerConeAngle",light,16)
+        light.CastShadows=true
+    end
+
+    local function extinguish(shot)
+        if shot.light then
+            ue.call("/Script/Engine.SceneComponent:SetVisibility",shot.light,false,false)
+            shot.light=nil
+        end
+    end
+
+    function motion.warmup(shot,final)
+        if final and shot.flash then fire(shot) end
         sample(shot,pose(shot.owner))
+    end
+
+    local function angle(a,b)
+        return (b-a+180)%360-180
+    end
+
+    local function integrate(shot,dt,elapsed)
+        local start,view=shot.location,shot.rotation
+        local finish,rotation=pose(shot.owner)
+        local dx,dy,dz=finish.X-start.X,finish.Y-start.Y,finish.Z-start.Z
+        local pitch,yaw=angle(view.Pitch,rotation.Pitch),angle(view.Yaw,rotation.Yaw)
+        local distance=math.sqrt(dx*dx+dy*dy+dz*dz)
+        local pixels=(math.sqrt(pitch*pitch+yaw*yaw)+distance*.18)*shot.width/shot.capture.FOVAngle
+        -- Re-render along the measured path instead of shifting a flat image.
+        -- Prefer smaller intervals to a burst of five full scene renders.
+        -- A stationary camera still samples moving subjects at 60 Hz.
+        shot.interval=pixels>1 and movingInterval or sampleInterval
+        local count=math.min(2,math.max(1,math.ceil(pixels/2)))
+        if distance>150 or math.abs(yaw)>45 or math.abs(pitch)>45 then count=1 end
+        local weight=dt/(shot.duration*count)
+        for i=0,count-1 do
+            if i>0 then
+                local t=i/count
+                sample(shot,{X=start.X+dx*t,Y=start.Y+dy*t,Z=start.Z+dz*t},
+                    {Pitch=view.Pitch+pitch*t,Yaw=view.Yaw+yaw*t,Roll=0})
+            end
+            draw(shot,shot.sampleTarget,shot.sumTarget,weight,3)
+            if shot.rawTarget then draw(shot,shot.rawTarget,shot.rawSumTarget,weight,3) end
+            if i==0 then extinguish(shot) end
+        end
+        if elapsed<shot.duration then sample(shot,finish,rotation) end
     end
 
     function motion.tick(shot, now)
         local elapsed = math.min(shot.duration,math.max(0,now - shot.startedAt))
         local dt = elapsed - shot.accumulated
-        if dt > 0 and (elapsed == shot.duration or dt >= sampleInterval) then
-            draw(shot,shot.sampleTarget,shot.sumTarget,dt/shot.duration,3) -- BLEND_Additive
-            if shot.rawTarget then draw(shot,shot.rawTarget,shot.rawSumTarget,dt/shot.duration,3) end
+        if dt > 0 and (elapsed == shot.duration or dt >= (shot.interval or sampleInterval)) then
+            integrate(shot,dt,elapsed)
             shot.accumulated = elapsed
-            if elapsed < shot.duration then sample(shot,pose(shot.owner)) end
         end
         return elapsed == shot.duration, shot.duration - elapsed
     end
@@ -136,6 +212,7 @@ return function(ue, pose)
     end
 
     function motion.resolve(shot)
+        extinguish(shot)
         local source=shot.sumTarget or shot.sampleTarget
         if shot.png then
             draw(shot,source,shot.outputTarget,1,0)
@@ -159,7 +236,8 @@ return function(ue, pose)
             if ue.valid(rt) then lib:ReleaseRenderTarget2D(rt) end
             shot[name]=nil
         end
-        shot.actor,shot.capture,shot.rawCapture = nil,nil,nil
+        shot.actor,shot.capture,shot.rawCapture,shot.light = nil,nil,nil,nil
+        shot.location,shot.rotation=nil,nil
     end
 
     return motion

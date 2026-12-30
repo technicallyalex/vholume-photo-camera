@@ -298,6 +298,29 @@ return function(ue)
     function hands.prepare(h)
         hands.tick({hands=h},1,{position={X=30,Y=6,Z=-6},rotation={Pitch=-6,Yaw=0,Roll=-5}},nil,true)
     end
+    -- Stagger the index and thumb so one stays planted as the other shifts.
+    local function adjustment(h,frame,motion)
+        if not motion or not motion.time or (frame.carry or 0)<.99 then
+            h.nextShift=nil
+            return 0
+        end
+        local now=motion.time
+        if not h.nextShift then h.nextShift=now+5.5 end
+        local elapsed=now-h.nextShift
+        if elapsed<0 then return 0 end
+        if elapsed>=1 then
+            h.shifts=(h.shifts or 0)+1
+            h.nextShift=now+6+(h.shifts*3.71)%5
+            return 0
+        end
+        return elapsed
+    end
+
+    local function pulse(t)
+        if t<=0 or t>=1 then return 0 end
+        return math.sin(math.pi*t)^2
+    end
+
     function hands.tick(body,grip,frame,motion,preparing)
         local h=body.hands
         if not h then return end
@@ -307,7 +330,8 @@ return function(ue)
         -- View rotation is inherited from the parent. At rest or inspecting
         -- settings the camera-relative rig does not need another IK solve.
         local prev=h.frame
-        if h.updateArm and prev and grip==h.lastGrip and frame.lift==prev.lift
+        local shift=adjustment(h,frame,motion)
+        if h.updateArm and prev and shift==h.lastShift and grip==h.lastGrip and frame.lift==prev.lift
                 and frame.inspect==prev.inspect and frame.carry==prev.carry and frame.portrait==prev.portrait
                 and math.abs(swing-h.lastSwing)<1e-6 and ue.valid(h.operator) and ue.valid(h.glove) then
             local a,b,c,d=frame.position,prev.position,frame.rotation,prev.rotation
@@ -317,6 +341,7 @@ return function(ue)
             end
         end
         h.frame,h.lastSwing,h.lastGrip=frame,swing,grip
+        h.lastShift=shift
         local q=orientation(frame.rotation)
         local function point(v) return toRig(add(frame.position,rotate(q,v))) end
         local function direction(v) return dirRig(rotate(q,v)) end
@@ -398,9 +423,9 @@ return function(ue)
             targetPoints[finger]=add(center,rotate(axisAngle(axis,angle),sub(targetPoints[finger],center)))
         end
         local inspect,lift=frame.inspect or 0,frame.lift or 0
-        if inspect>0 or lift>0 then
-            pivot('thumb','thumb_01_r',-13*inspect+4*lift)
-            pivot('index','index_02_r',3*lift)
+        if inspect>0 or lift>0 or shift>0 then
+            pivot('thumb','thumb_01_r',-13*inspect+4*lift-4*pulse((shift-.35)/.65))
+            pivot('index','index_02_r',3*lift+6*pulse(shift/.62))
             transforms=chainPose(h,handPose,locals)
         end
         local upperQ=product(between(sub(lower.ref.Translation,upper.ref.Translation),sub(elbow,upper.ref.Translation)),upper.ref.Rotation)
@@ -455,7 +480,7 @@ return function(ue)
         end
         h.pose=transforms
         if h.updateArm then
-            local ok,err=pcall(h.updateArm,transforms,grip,inspect,lift)
+            local ok,err=pcall(h.updateArm,transforms,grip,inspect,lift,shift)
             if ok then return end
             h.restoreMesh(err)
         end

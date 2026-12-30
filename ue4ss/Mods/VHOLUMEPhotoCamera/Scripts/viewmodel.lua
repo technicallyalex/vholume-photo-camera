@@ -18,6 +18,17 @@ return function(ue, cameraPose, log, preparedFiles)
         trim={R=.40,G=.30,B=.16,A=1}, rubber={R=.7,G=.76,B=.69,A=1},glass={R=.015,G=.07,B=.065,A=1},
         edge={R=.16,G=.195,B=.17,A=1},
     }
+    -- Shoe, locking collar, stem, reflector and rear ready lamp.
+    local flashParts={
+        {"Cube","metal",0,0,5.75,2.1,2.2,.26},
+        {"Cylinder","rubber",0,0,6.04,1.9,1.9,.32},
+        {"Cube","edge",0,0,6.8,1.5,1.6,1.2},
+        {"Cube","rubber",.35,0,8.55,2.7,4.8,2.3},
+        {"Cube","metal",1.78,0,8.55,.16,4.45,2.06},
+        {"Cube","diffuser",1.89,0,8.55,.08,4.1,1.72},
+        {"Cube","trim",-1.04,-1.5,8.55,.09,.54,.28},
+    }
+    colors.diffuser={R=.86,G=.87,B=.79,A=1}
     -- Centimeters: X points along the lens, Y across the body, Z up.
     -- Reuse cooked engine primitives; no game assets or existing rigs are patched.
     model.parts = {
@@ -145,17 +156,44 @@ return function(ue, cameraPose, log, preparedFiles)
         return body.side or 0
     end
 
+    -- Use actual slide activity, not the queued input or the generic custom
+    -- movement mode. Some maps suppress the sound loop but advance the timer.
+    local function sliding(active,body,now,mode)
+        local progress=body.parkour and body.parkour.SlideTimePercent
+        local previous=body.slideProgress
+        body.slideProgress=progress
+        if mode==3 or mode==4 or mode==5 then
+            body.slideUntil=nil
+            return false
+        end
+        if active.pawn.SlideSoundLoopPlaying==true then return true end
+        if type(progress)=="number" and progress>0 and progress<1
+                and type(previous)=="number" and progress>previous then
+            body.slideUntil=now+.12
+        elseif progress==0 or progress==1 then
+            body.slideUntil=nil
+        end
+        return (body.slideUntil or 0)>now
+    end
+
     local function bob(active,body,now)
         local velocity=ue.call(actorPath..'GetVelocity',active.pawn) or zero
-        local _,rotation=cameraPose(active)
+        local eye,rotation=cameraPose(active)
         local mode=ue.valid(active.movement) and active.movement.MovementMode or nil
         local side
         if body.parkour then
             local ok,result=pcall(wallSide,body,rotation.Yaw)
             if ok then side=result else body.parkour=nil;log('Wall motion unavailable '..tostring(result)) end
         end
-        body.bob=carry.tick(body.bob,now,velocity,rotation.Yaw,mode==nil or mode==1 or mode==2,side)
-        return body.bob
+        local slide=false
+        if not side then
+            local ok,result=pcall(sliding,active,body,now,mode)
+            slide=ok and result
+        else
+            body.slideProgress,body.slideUntil=nil,nil
+        end
+        body.bob=carry.tick(body.bob,now,velocity,rotation.Yaw,mode==nil or mode==1 or mode==2,side,slide)
+        return body.bob,eye,rotation
     end
 
     function model.release(active)
@@ -184,6 +222,11 @@ return function(ue, cameraPose, log, preparedFiles)
         ue.call(primitivePath.."SetOnlyOwnerSee",mesh,true)
         mesh.bVisibleInReflectionCaptures=false
         mesh.bVisibleInRealTimeSkyCaptures=false
+        -- Keep the carried prop out of secondary views and indirect lighting.
+        -- The player's own mesh and the main view keep their normal settings.
+        mesh.bHiddenInSceneCapture=true
+        mesh.bAffectDistanceFieldLighting=false
+        mesh.bAffectDynamicIndirectLighting=false
         ue.call(primitivePath.."SetVisibleInRayTracing",mesh,false)
     end
     finder=(files.live or dofile(directory.."live_finder.lua"))(ue,configure)
@@ -270,7 +313,7 @@ return function(ue, cameraPose, log, preparedFiles)
                 'Cannot attach the camera to the player view')
             body.viewRoot=viewRoot
         end
-        for _,part in ipairs(model.parts) do
+        local function addPart(part)
             local mesh = ue.call(actorPath.."AddComponentByClass", body.actor,
                 ue.object("/Script/Engine.StaticMeshComponent"), true, identity, false)
             assert(ue.valid(mesh), "Cannot create a camera body part")
@@ -286,7 +329,7 @@ return function(ue, cameraPose, log, preparedFiles)
             if not ue.valid(tint) then
                 -- Thin painted edges use a smooth finish; mapping the full
                 -- worn-metal image into a subpixel band creates noisy seams.
-                local flat=part[2]=='glass' or part[2]=='edge'
+                local flat=part[2]=='glass' or part[2]=='edge' or part[2]=='diffuser'
                 tint = ue.call(primitivePath.."CreateDynamicMaterialInstance", mesh, 0, flat and material or textured, FName("None"))
                 assert(ue.valid(tint), "Cannot shade the camera body")
                 local mid='/Script/Engine.MaterialInstanceDynamic:'
@@ -298,6 +341,18 @@ return function(ue, cameraPose, log, preparedFiles)
                 body.materials[part[2]] = tint
             else
                 ue.call(primitivePath.."SetMaterial", mesh, 0, tint)
+            end
+            return mesh
+        end
+        for _,part in ipairs(model.parts) do addPart(part) end
+        function body.setFlash(enabled)
+            if body.flashEnabled==enabled then return end
+            body.flashEnabled=enabled
+            if enabled and not body.flash then
+                body.flash={}
+                for i,part in ipairs(flashParts) do body.flash[i]=addPart(part) end
+            elseif body.flash then
+                for _,mesh in ipairs(body.flash) do ue.call(scenePath.."SetVisibility",mesh,enabled,false) end
             end
         end
         -- Keep the shoulder anchored to the final view; only the item root
@@ -380,6 +435,7 @@ return function(ue, cameraPose, log, preparedFiles)
             if effect=="equip" then
                 body.gripAt=now
                 body.bob=nil
+                body.slideProgress,body.slideUntil=nil,nil
             end
             local from = sample(body, now)
             -- Reversals start at the current pose, rather than jumping to an endpoint.
@@ -479,6 +535,54 @@ return function(ue, cameraPose, log, preparedFiles)
         body.turn=90*body.orientation*(1-inspect)
     end
 
+    local traceColor={R=0,G=0,B=0,A=0}
+    local legs={{'thigh_r','calf_r','foot_r'},{'thigh_l','calf_l','foot_l'}}
+
+    -- Sweep the camera from the eye. The world trace ignores the player, so
+    -- check the animated leg segments separately without changing their pose.
+    local function clearance(active,body,eye,rotation,pos,checkLegs)
+        local pitch,yaw=math.rad(rotation.Pitch),math.rad(rotation.Yaw)
+        local cp,sp,cy,sy=math.cos(pitch),math.sin(pitch),math.cos(yaw),math.sin(yaw)
+        local forward,side,up=pos.X+1.7,pos.Y,pos.Z
+        local dx=(forward*cp-up*sp)*cy-side*sy
+        local dy=(forward*cp-up*sp)*sy+side*cy
+        local dz=forward*sp+up*cp
+        local length=math.sqrt(dx*dx+dy*dy+dz*dz)
+        local limit=length
+        local system=ue.object('/Script/Engine.Default__KismetSystemLibrary')
+        local hit={}
+        local target={X=eye.X+dx,Y=eye.Y+dy,Z=eye.Z+dz}
+        if system.SphereTraceSingle and system:SphereTraceSingle(active.pawn,eye,target,9.6,0,true,
+                {active.pawn,body.actor},0,hit,true,traceColor,traceColor,0) then
+            limit=math.max(0,hit.Distance-1)
+        end
+        if checkLegs and ue.valid(active.pawn.Mesh) then
+            for _,leg in ipairs(legs) do
+                local previous
+                for _,name in ipairs(leg) do
+                    local joint=ue.call(scenePath..'GetSocketLocation',active.pawn.Mesh,FName(name))
+                    if previous then
+                        -- Overlapping spheres along the thigh and shin cover
+                        -- the gap between sockets even with a bent knee.
+                        for i=0,5 do
+                            local f=i/5
+                            local x=previous.X+(joint.X-previous.X)*f-eye.X
+                            local y=previous.Y+(joint.Y-previous.Y)*f-eye.Y
+                            local z=previous.Z+(joint.Z-previous.Z)*f-eye.Z
+                            local along=(x*dx+y*dy+z*dz)/length
+                            local overlap=18^2-(x*x+y*y+z*z-along*along)
+                            if along>0 and overlap>0 then
+                                limit=math.min(limit,along-math.sqrt(overlap))
+                            end
+                        end
+                    end
+                    previous=joint
+                end
+            end
+        end
+        return math.max(0,limit/length)
+    end
+
     function model.tick(active, now, capturing)
         if not active.viewmodel then return end
         safely(active, function()
@@ -487,10 +591,11 @@ return function(ue, cameraPose, log, preparedFiles)
             assert(ue.valid(active.pawn) and ue.valid(active.pc) and ue.valid(active.firstPerson),
                 "Camera owner left the world")
             local p = sample(body, now)
+            body.setFlash(active.exposure and active.exposure.flash==true or false)
             local inspect=screen.tick(active,body,now)
             orientation(body,active,now,inspect)
             local grip=body.gripAt and math.min(1,math.max(0,(now-body.gripAt)/.30)) or 1
-            local sway=bob(active,body,now)
+            local sway,eye,rotation=bob(active,body,now)
             -- The body is absent throughout the settled optical view and capture.
             local travel=math.max(0,p)*(1-inspect)
             local blocked=active.menuOpen or capturing or (active.studio~=nil and not body.inspecting)
@@ -527,10 +632,44 @@ return function(ue, cameraPose, log, preparedFiles)
             x,y,z=x+amount*move.X,y+amount*move.Y,z+amount*move.Z
             tilt,roll=tilt+amount*move.Pitch,roll+body.turn+amount*move.Roll*(1-.55*s)
             local yaw=amount*move.Yaw
+            local dt=math.max(0,math.min(.05,now-(body.poseTime or now)))
+            body.poseTime=now
+            local down=smooth(math.max(0,math.min(1,(-rotation.Pitch-35)/40)))
+            body.down=(body.down or 0)+(down-(body.down or 0))*(1-math.exp(-dt*10))
+            down=body.down
+            local tuck=amount*down*(.3+.7*(sway.slideWeight or 0))
+            x,y,z=x-7.5*tuck,y+3.5*tuck,z+4.5*tuck
             local arc=4*lift*(1-lift)*(1-inspect)
             local frame={position={X=x+.7*arc,Y=y+.8*arc,Z=z+.6*arc},
                 rotation={Pitch=tilt+2*arc,Yaw=yaw-1.5*arc,Roll=roll-3*arc},
                 lift=lift,inspect=inspect,carry=amount,portrait=s}
+            if amount>0 and not active.studio then
+                local elapsed=now-(body.clearanceAt or -1)
+                if elapsed>=.033 or elapsed<0 then
+                    local ok,limit=pcall(clearance,active,body,eye,rotation,frame.position,
+                        rotation.Pitch<-25 or (sway.slideWeight or 0)>.1)
+                    if not ok then
+                        if not body.traceFailed then log('Carry clearance unavailable '..tostring(limit)) end
+                        body.traceFailed=true
+                        limit=1
+                    end
+                    -- A brief contact should only pull the hand in a little.
+                    -- Keep the camera visible even when a sweep starts inside a wall.
+                    body.clearanceTarget=math.min(4.5,frame.position.X*(1-limit))
+                    body.clearanceAt=now
+                end
+                local current=body.clearance or 0
+                local delta=body.clearanceTarget-current
+                local response=delta>0 and 8 or 4
+                body.clearance=current+delta*(1-math.exp(-dt*response))
+                if math.abs(delta)<.005 then body.clearance=body.clearanceTarget end
+                local scale=1-amount*body.clearance/frame.position.X
+                local pos=frame.position
+                pos.X,pos.Y,pos.Z=pos.X*scale,pos.Y*scale,pos.Z*scale
+                x,y,z=x*scale,y*scale,z*scale
+            else
+                body.clearance,body.clearanceAt,body.clearanceTarget=nil,nil,nil
+            end
             if body.armRoot then hands.tick(body,grip,frame,sway)
             else hands.tick(body,grip,{position=zero,rotation={Pitch=0,Yaw=0,Roll=0}},sway) end
             if body.viewRoot then
@@ -548,7 +687,7 @@ return function(ue, cameraPose, log, preparedFiles)
                     body.lastRootPose=prev
                 end
             else
-            local location, rotation = cameraPose(active)
+            local location = eye
             local pitch, yaw = math.rad(rotation.Pitch), math.rad(rotation.Yaw)
             local cp,sp,cy,sy = math.cos(pitch),math.sin(pitch),math.cos(yaw),math.sin(yaw)
             local position = {
@@ -559,6 +698,7 @@ return function(ue, cameraPose, log, preparedFiles)
             ue.call(actorPath.."K2_SetActorLocationAndRotation",body.actor,position,
                 {Pitch=rotation.Pitch+tilt,Yaw=rotation.Yaw+yaw,Roll=roll},false,ue.discardHit(),true)
             end
+            if (body.inspectAmount or 0)>0 then screen.focus(active,body,frame.position.X) end
             if body.visible~=true then ue.call(actorPath.."SetActorHiddenInGame",body.actor,false) end
             body.visible=true
             if not body.finderUnavailable and active.previewFov then

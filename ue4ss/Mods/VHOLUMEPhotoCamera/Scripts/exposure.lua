@@ -9,7 +9,7 @@ local exposure = {
     isos = {100,125,160,200,250,320,400,500,640,800,1000,1250,1600,2000,2500,3200,4000,5000,6400},
     mode = 1, aperture = 7, shutter = 22 + extendedShutterSteps, iso = 1,
     auto = false, minISO = 1, maxISO = 13, minShutter = 19 + extendedShutterSteps,
-    grid = false, dofBoost = 1, dofStrengths = {1,2,4,8},
+    flash = false, grid = false, dofBoost = 1, dofStrengths = {1,2,4,8},
     -- VHOLUME's baked lighting uses game-relative HDR values. Map those
     -- values to camera EV without changing the size of an exposure stop.
     sceneCalibrationEV = 10,
@@ -137,6 +137,7 @@ function exposure.loadOptions(body)
         option("minShutter", 19, #speeds - extendedShutterSteps) + extendedShutterSteps, #speeds)
     exposure.auto = body:match("[\r\n]autoISO=1[\r\n]") ~= nil
     exposure.grid = body:match("[\r\n]thirdsGrid=1[\r\n]") ~= nil
+    exposure.flash = body:match("[\r\n]flash=1[\r\n]") ~= nil
     exposure.dofBoost = option("dofBoost",1,#exposure.dofStrengths)
 end
 
@@ -144,6 +145,7 @@ function exposure.optionLines()
     return {"autoISO=" .. (exposure.auto and "1" or "0"), "minISO=" .. exposure.minISO,
         "maxISO=" .. exposure.maxISO, "minShutterExtended=" .. exposure.minShutter,
         "minShutter=" .. math.max(1,exposure.minShutter - extendedShutterSteps),
+        "flash=" .. (exposure.flash and "1" or "0"),
         "thirdsGrid=" .. (exposure.grid and "1" or "0"), "dofBoost=" .. exposure.dofBoost}
 end
 

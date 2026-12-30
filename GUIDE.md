@@ -1,8 +1,8 @@
 # VHOLUME Photo Camera Guide
 
-**Version 1.1.3** / Windows · Experimental Linux/Proton build
+**Version 1.1.4** / Windows · Experimental Linux/Proton build
 
-This version prepares camera assets during level startup. Press **5** to equip the camera and **6** to open Camera Settings. A short pause is possible during first use. When saving DNG photos, wait for the queue to finish before quitting.
+This version prepares camera assets during level startup. Press **5** to equip the camera and **6** to open Camera Settings. A short pause is possible during first use. When saving DNG photos, wait for the queue to finish before quitting. On Windows, keep PhotoFolder.dll and Photo-Folder.ps1 together in the camera Scripts folder for folder actions and playback.
 
 ## Install and switch back
 
@@ -27,7 +27,7 @@ Close VHOLUME. Move the new camera folder outside **Mods**. Restore the dated ca
 
 Press **P** or **RB + Y** to rotate a rectangular frame. The camera turns grip-down for portrait shots and the rear display switches to a single column. In the viewfinder, the eyepiece pulls back briefly as the camera turns. Camera Settings stays level for reading. Close it to see the selected orientation. Square frames have no rotation control.
 
-Press **5** to carry the camera or put it away. **Right-click / LT** raises it through the eyepiece in 0.36 seconds or lowers it in 0.30 seconds. The shutter becomes available once the finder settles. **6 / Camera Settings** brings the rear LCD closer for mouse, keyboard or controller navigation. Press **6** again to return to the previous view, or use **Right-click / LT** to go straight to the finder. See the [animation preview notes](ANIMATION-PREVIEW.md).
+Press **5** to carry the camera or put it away. **Right-click / LT** raises it through the eyepiece in 0.36 seconds or lowers it in 0.30 seconds. The shutter becomes available once the finder settles. **6 / Camera Settings** brings the rear LCD closer for mouse, keyboard or controller navigation. Press **6** again to return to the previous view, or use **Right-click / LT** to go straight to the finder.
 
 The raised finder reserves space on both sides for camera readouts, including at 16:9. At 1920 x 1080, the 3:2 frame is 1380 x 920 pixels and the 16:9 frame is 1440 x 810 pixels. A thin exposure scale is centered above the image with an amber pointer. The recessed LCD shows mode, shutter, aperture, ISO, and lens, with segmented numerals and shaded glass. Focus lamps sit at the bottom-left beside the LCD. Film and aspect information stay in the left sidebar; focus distance, subject distance, focus controls, and the lens blur multiplier stay in the matching right sidebar. Small muted labels sit above larger values, with controls grouped separately.
 
@@ -70,6 +70,14 @@ Lowering the finder, opening Camera Settings, stowing, and pausing leave queued 
 The camera never changes the game window, resolution, fullscreen mode or saved video preferences. Old resolution presets and capture-method preferences are ignored; your PNG, EXR and DNG selection is retained. Change resolution in the game's own video settings when you want a different native capture size.
 
 Windows and Linux/Proton use this same capture path and retain all seven output selections and the eight-photo RAW save queue. The Windows build uses the current game resolution. The separate Linux/Proton build still needs in-game capture and shutdown testing.
+
+## Flash and playback
+
+Press **H** or use **Exposure → Flash** to toggle the hotshoe flash. Look for **FLASH** in the finder. Close subjects get the strongest light. The flash fires with the shutter, including during slow exposures.
+
+Select **Photos → Playback** to review the current folder. Use **Left** for newer photos and **Right** for older ones. The newest shot opens first. Playback shows PNG, JPEG and EXR files, preferring PNG for matching pairs. DNG-only shots require an external viewer. Previews load in the background.
+
+See **About** for the installed version, contributors and licenses.
 
 ## Exposure
 

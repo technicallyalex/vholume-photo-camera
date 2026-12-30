@@ -16,7 +16,8 @@ local scriptPath = assert(debug.getinfo(1, "S").source:match("^@(.+[\\/])"))
 local buildFinder, finderLayout, buildStudio, film, exposure
 local settings = { stock=1, frame=1, pose=1, reticle=1 }
 local reticles = { "Optical", "Square", "Circle", "None" }
-local studioCards = { "photos", "lens", "film", "frame", "exposure", "subjects" }
+local cameraVersion = "1.1.4"
+local studioCards = { "photos", "lens", "film", "frame", "exposure", "subjects", "about" }
 local lensCard, frameCard, exposureCard = 2, 4, 5
 local assetPath = scriptPath .. "../Assets/"
 local photos, captureConfig, imageFile, rawOutput
@@ -95,20 +96,23 @@ function ue.finderTexture(pc,name)
     local slot=hudSlots[name]
     if slot then return ue.texture(pc,assetPath..preloadFiles[slot+1],slot) end
 end
-function ue.texture(pc,path,slot)
-    local entry = textures[slot]
-    if entry and entry.path == path and valid(entry.texture)
-            and entry.texture:GetFullName() == entry.name and valid(textures.owner) then
-        return entry.texture
-    end
+local function prepareOwner(pc)
     if not valid(textures.owner) then
         local identity={Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}}
         local owner=call('/Script/Engine.Actor:AddComponentByClass',pc,
             object('/Script/Engine.StaticMeshComponent'),true,identity,false)
         assert(valid(owner),'Cannot retain camera textures')
         textures={owner=owner,pc=pc}
-        entry=nil
+        return true
     end
+end
+function ue.texture(pc,path,slot)
+    local entry = textures[slot]
+    if entry and entry.path == path and valid(entry.texture)
+            and entry.texture:GetFullName() == entry.name and valid(textures.owner) then
+        return entry.texture
+    end
+    if prepareOwner(pc) then entry=nil end
     -- Use the lossless, predecoded variant for the six common textures.
     -- Preserve the PNG path for modders and older payloads.
     local library=object('/Script/Engine.Default__KismetRenderingLibrary')
@@ -171,6 +175,11 @@ local function warmCamera(pc)
         canvasWarmed=true
         local ok,reason=pcall(primeCanvas,pc)
         if not ok then log('Deferred LCD draw: '..tostring(reason)) end
+        return
+    end
+    -- Register the owner on a separate tick before the first texture upload.
+    if not valid(textures.owner) then
+        prepareOwner(pc)
         return
     end
     local slot=warmSlots[warmIndex]
@@ -244,6 +253,7 @@ local function applyExposure(active, force)
     if exposure.mode == 1 and active.meterActor then meter.release(active) end
     local previous = active.exposure
     local values = exposure.solve(exposure, active.sceneEV)
+    values.flash=exposure.flash
     active.exposure = values
     if active.raised then
         if force or not previous or values.aperture ~= previous.aperture then optics.apply(active) end
@@ -290,7 +300,7 @@ local function updateLabels(active, message)
     if message then ui.setNotice(message, gameplay():GetRealTimeSeconds(active.pc)) end
 end
 
-local function present(active, effect, message, direction)
+local function present(active, effect, message, direction, sound)
     local now = gameplay():GetRealTimeSeconds(active.pc)
     if effect=="equip" or effect=="raise" or effect=="lower" or effect=="stow" then
         active.presentationMotion = {effect=effect,time=now}
@@ -306,7 +316,7 @@ local function present(active, effect, message, direction)
     active.lastEffect = effect
     active.ui.playEffect(effect, now, direction)
     if message then active.ui.setNotice(message, now) end
-    audio.play(active, effect, now)
+    audio.play(active, sound or effect, now)
 end
 
 local controllerPath = "/Script/Engine.PlayerController:"
@@ -440,10 +450,6 @@ end
 
 local function bindOverlay(active, controlsOnly)
     local rect = active.rect
-    if not active.raised and not active.studio then
-        assert(viewmodel.attachMenu(active,active.ui,rect,gameplay():GetRealTimeSeconds(active.pc)),
-            "Cannot bind the carry LCD")
-    end
     local presentation = active.presentationMotion
     if presentation then
         local now = gameplay():GetRealTimeSeconds(active.pc)
@@ -458,6 +464,10 @@ local function bindOverlay(active, controlsOnly)
     end
     updateLabels(active)
     active.ui.visible(not active.studio and not active.menuOpen)
+    if not active.raised and not active.studio then
+        assert(viewmodel.attachMenu(active,active.ui,rect,gameplay():GetRealTimeSeconds(active.pc)),
+            "Cannot bind the carry LCD")
+    end
 end
 
 local function rebuildOverlay(active, rect, controlsOnly)
@@ -594,6 +604,7 @@ local function refreshStudio(active)
         frame={x..":"..y,x==y and orientation or frame[1].." / "..orientation,
             "frame"..settings.frame..(portrait and x~=y and "p" or "")},
         subjects={subjects.poses[settings.pose][1],"Robert","subject"..settings.pose},
+        about={cameraVersion,"Photo Camera"},
     },portrait,x==y,reticles[settings.reticle],exposure,active.controller)
     active.studio.notice("")
 end
@@ -602,7 +613,7 @@ local function buildOptions(active, rect)
     local focused
     if active.studio then
         if active.studioKeyPage == active.keyPage and active.studioExposurePage == active.exposurePage
-                and active.studioOutputPage == active.outputPage then
+                and active.studioOutputPage == active.outputPage and active.studioPlayback==active.playback then
             focused = active.studio.focused()
         end
         active.studio.close()
@@ -611,15 +622,18 @@ local function buildOptions(active, rect)
     local carry=active.carryUI or active.ui
     surface.panelOwner=carry and carry.renderer
     active.studio = buildStudio(ue,active.pc,rect,assetPath,binds,studioCards,active.keyPage,active.raised,
-        active.exposurePage, exposure, active.outputPage, captureConfig,surface)
-    assert(viewmodel.attachStudio(active,active.studio,rect,gameplay():GetRealTimeSeconds(active.pc)),
-        "Cannot bind the Camera Settings LCD")
+        active.exposurePage, exposure, active.outputPage, captureConfig,surface,active.playback)
+    active.studioPlayback=active.playback
     active.studioKeyPage = active.keyPage
     if focused then active.studio.focus(focused.action,focused.step,focused.card) end
     active.studioRect = rect
     active.studioExposurePage = active.exposurePage
     active.studioOutputPage = active.outputPage
+    -- Binding immediately draws the shared target. Populate its labels and
+    -- sprite first so the transition never exposes an unfinished frame.
     refreshStudio(active)
+    assert(viewmodel.attachStudio(active,active.studio,rect,gameplay():GetRealTimeSeconds(active.pc)),
+        "Cannot bind the Camera Settings LCD")
 end
 
 local function closeStudio(active, restoreControls)
@@ -633,6 +647,8 @@ local function closeStudio(active, restoreControls)
     active.studioKeyPage = nil
     active.exposurePage, active.studioExposurePage = nil,nil
     active.outputPage, active.studioOutputPage = nil,nil
+    if active.playback then active.playback.close() end
+    active.playback,active.studioPlayback=nil,nil
     active.keyPage, active.keyCapture, active.keyNotice, active.keyReset = nil,nil,nil,nil
     setStudioCursor(active,false)
     setStudioInput(active,false)
@@ -640,14 +656,19 @@ local function closeStudio(active, restoreControls)
         if active.raised and active.carryUI then
             assert(viewmodel.attachMenu(active,active.carryUI,active.rect,now),"Cannot restore the camera LCD")
         end
-        local effect=active.raised and "raise" or "lower"
-        active.presentationMotion={effect=effect,time=now}
+        -- Keep the physical display lit while pulling out of Settings.
+        active.presentationMotion=active.raised and {effect="raise",time=now} or nil
     end
 end
 
 local function showStudio(active)
     discardHud(active)
     optics.releaseCarry(active)
+    if active.raised then
+        -- Keep photo focus off the near LCD until the finder returns to the eye.
+        active.liftingFinder=true
+        active.lens.PostProcessSettings.DepthOfFieldFocalDistance=0
+    end
     cameraInput.disable()
     if active.placing then subjects.cancel(active); updateLabels(active) end
     active.studioCard = active.studioCard or 1
@@ -656,6 +677,7 @@ local function showStudio(active)
     setStudioInput(active,true)
     setStudioCursor(active,true)
     active.ui.visible(false)
+    audio.play(active,"open",gameplay():GetRealTimeSeconds(active.pc))
 end
 
 local function photoDirectory()
@@ -690,6 +712,9 @@ local function abortMotion(active, message, force)
     -- An exposed frame belongs to the save job, not the viewfinder lifetime.
     if photoSaving(shot) and not force then return end
     pending = nil
+    if shot.startedAt and shot.duration > 0 and not photoSaving(shot) then
+        audio.cancelShutter(active)
+    end
     rawOutput.cancel(shot)
     releaseMotion(shot)
     if shot.partPath then os.remove(shot.partPath) end
@@ -745,7 +770,8 @@ local function tickCameraBody(active,now,capturing)
     viewmodel.tick(active,now,capturing)
     assert(not active.viewmodelFailed, "Camera presentation lost during view change")
     -- Start the photo optics while the translucent pane still covers the lens.
-    if active.liftingFinder and active.raised and (viewmodel.ready(active) or active.viewmodel.glassOnly) then
+    if active.liftingFinder and active.raised and not active.studio
+            and (viewmodel.ready(active) or active.viewmodel.glassOnly) then
         active.liftingFinder=nil
         optics.apply(active)
     end
@@ -814,6 +840,7 @@ raiseOrLower=function()
     if active.placing then
         subjects.cancel(active)
         updateLabels(active,"PLACEMENT FINISHED")
+        audio.play(active,"finish",gameplay():GetRealTimeSeconds(active.pc))
         return
     end
     local wasRaised = active.raised
@@ -859,18 +886,25 @@ local function changeLens(direction)
 end
 
 local function changeFilm(active, step)
+    local before = settings.stock
     settings.stock = (settings.stock - 1 + step) % #film.stocks + 1
+    if before==settings.stock then return end
     active.stock = settings.stock
     if active.raised then applyFilm(active) end
     updateLabels(active)
+    audio.play(active,"film",gameplay():GetRealTimeSeconds(active.pc))
 end
 
 local function changeRatio(active, step)
     if pending then return end
+    local before = settings.frame
     settings.frame = (settings.frame - 1 + step) % #film.frames + 1
+    if before==settings.frame then return end
     if not active.studio then
         rebuildOverlay(active, gate(active.pc,active.portrait))
-        present(active, "frame")
+        present(active, "frame",nil,nil,"ratio")
+    else
+        audio.play(active,"ratio",gameplay():GetRealTimeSeconds(active.pc))
     end
 end
 
@@ -923,9 +957,13 @@ local function adjustExposure(active, setting, direction)
         or (setting == "shutter" and active.exposure.shutterAuto)
         or (setting == "iso" and active.exposure.isoAuto)
     if auto then updateLabels(active,"CAMERA SETS "..setting:upper()); return end
+    local previousMode = exposure.mode
     if not exposure.step(setting,direction) then return end
+    if setting=="mode" and exposure.mode==previousMode then return end
     updateExposure(active,setting=="mode")
-    present(active,"aperture")
+    -- Keep the dial animation. The shutter release and focus mode have their own cues.
+    local cue = setting=="shutter" and "speed" or setting=="mode" and "exposure" or setting
+    present(active,"aperture",nil,nil,cue)
 end
 
 local function adjustOptics(effect, direction)
@@ -966,6 +1004,7 @@ local function finishShot(shot)
     log((good and "Saved " or "Photo validation failed: ")..shot.base)
     if state and not state.stowAt and not pending then
         local message=good and "PHOTO SAVED" or "PHOTO SAVE FAILED"
+        if good and state==shot.owner then audio.play(state,"saved",gameplay():GetRealTimeSeconds(state.pc)) end
         updateLabels(state,message)
         if state.studio then state.studio.notice(message) end
     end
@@ -1010,8 +1049,8 @@ local function publishShot(shot,now)
     end
     local metadata=io.open(shot.base..".json","wb")
     if metadata then
-        metadata:write(string.format('{"build":"1.1.3","width":%d,"height":%d,"focalLengthMm":%d,"iso":%d,"aperture":%.3f,"shutterSeconds":%.9f,"film":"%s","formats":"%s","hdr":"linear HDR, no film simulation or grain","method":"%s"}\n',
-            shot.width,shot.height,shot.focalLength,shot.iso,shot.aperture,shot.shutterSeconds,
+        metadata:write(string.format('{"build":"%s","width":%d,"height":%d,"focalLengthMm":%d,"iso":%d,"aperture":%.3f,"shutterSeconds":%.9f,"film":"%s","formats":"%s","hdr":"linear HDR, no film simulation or grain","method":"%s"}\n',
+            cameraVersion,shot.width,shot.height,shot.focalLength,shot.iso,shot.aperture,shot.shutterSeconds,
             shot.film,shot.formatName,shot.method))
         metadata:close()
     end
@@ -1040,11 +1079,15 @@ local function tickMotion(shot,now)
             return
         end
         if shot.warmFrames then
-            motion.warmup(shot)
+            motion.warmup(shot,shot.warmFrames==1)
             shot.warmFrames=shot.warmFrames-1
             if shot.warmFrames>0 then return end
             shot.warmFrames=nil;shot.startedAt=now;shot.accumulated=0
-            if shot.duration>0 then return end
+            if shot.flash then active.ui.playEffect("flash",now) end
+            if shot.duration>0 then
+                audio.play(active,"shutter",now,shot.duration)
+                return
+            end
         end
         if not shot.readyToSave and shot.duration>0 then
             local done,remaining=motion.tick(shot,now)
@@ -1056,7 +1099,7 @@ local function tickMotion(shot,now)
         if not shot.readyToSave then
             motion.resolve(shot)
             shot.readyToSave=true
-            active.ui.playEffect("shutter",now)
+            if not shot.flash or shot.duration>0 then active.ui.playEffect("shutter",now) end
             active.ui.setNotice("SAVING "..shot.formatName,now)
             return
         end
@@ -1095,7 +1138,9 @@ end
 local function shutter()
     local active = state
     if active and active.placing then
-        updateLabels(active,subjects.place(active,settings))
+        local message=subjects.place(active,settings)
+        updateLabels(active,message)
+        if message=="SUBJECT PLACED" then audio.play(active,"place",gameplay():GetRealTimeSeconds(active.pc)) end
         return
     end
     if not active or not active.raised or gameplay():IsGamePaused(active.pc) then return end
@@ -1142,9 +1187,10 @@ local function shutter()
         duration=exposure.mode~=1 and active.exposure.speed<=15 and 1/active.exposure.speed or 0,
         focalLength=lenses[lensIndex],iso=active.exposure.iso,
         aperture=active.exposure.aperture,shutterSeconds=1/active.exposure.speed,
+        flash=exposure.flash,
         film=film.stocks[active.stock][1],method="Game resolution"}
     pending=shot
-    audio.play(active,"shutter",now)
+    if shot.duration==0 then audio.play(active,"shutter",now) end
     active.ui.pulseControl("shoot",now)
     active.ui.setNotice("PREPARING PHOTO",now)
 
@@ -1175,16 +1221,23 @@ local studioInputs = {
     portrait=binding("frame"), lensPrev=binding("lensPrev"), lensNext=binding("lensNext"),
 }
 local function undoSubject()
-    if subjects.undo(state) then updateLabels(state,"SUBJECT REMOVED") end
+    if subjects.undo(state) then
+        updateLabels(state,"SUBJECT REMOVED")
+        audio.play(state,"undo",gameplay():GetRealTimeSeconds(state.pc))
+    end
 end
 local function rotateSubject(step)
-    if state.placing then subjects.rotate(state,step) end
+    if state.placing and step~=0 then
+        subjects.rotate(state,step)
+        audio.play(state,"rotate",gameplay():GetRealTimeSeconds(state.pc))
+    end
 end
 local function cyclePose()
     if state.placing then
         settings.pose = settings.pose % #subjects.poses + 1
         state.subjectCheckAt = 0
         updateLabels(state)
+        audio.play(state,"pose",gameplay():GetRealTimeSeconds(state.pc))
     end
 end
 local placementBindings = {
@@ -1193,6 +1246,24 @@ local placementBindings = {
     binding("placeRight",function() rotateSubject(1) end),
     binding("placePose",cyclePose),
 }
+local function toggleFlash()
+    local active=state
+    if not active or pending or not active.exposure then return end
+    exposure.flash=not exposure.flash
+    active.exposure.flash=exposure.flash
+    if active.raised and active.ui.setFlash then active.ui.setFlash(exposure.flash) end
+    local saved=binds.persist()
+    if active.studio then
+        refreshStudio(active)
+        if not saved then active.studio.notice("Could not save flash setting.") end
+    else
+        local now=gameplay():GetRealTimeSeconds(active.pc)
+        audio.play(active,"select",now)
+        active.ui.setNotice(saved and (exposure.flash and "FLASH ON" or "FLASH OFF")
+            or "COULD NOT SAVE FLASH SETTING",now)
+    end
+end
+
 local cameraBindings = {
     binding("finder", raiseOrLower),
     binding("shoot", shutter),
@@ -1201,6 +1272,7 @@ local cameraBindings = {
     binding("lensNext", function() changeLens(1) end),
     binding("walk", toggleWalk),
     binding("frame", toggleFrame),
+    binding("flashKey", toggleFlash),
     binding("dof", function() adjustOptics("dof") end),
     binding("mode", function() adjustOptics("mode") end),
     binding("apertureDown", function() adjustOptics("aperture", -1) end),
@@ -1217,6 +1289,7 @@ end
 
 local function closeOptions(active)
     closeStudio(active,true)
+    audio.play(active,"close",gameplay():GetRealTimeSeconds(active.pc))
     rebuildOverlay(active,gate(active.pc,active.portrait))
     if active.raised and not active.menuOpen then cameraInput.enable(active.pc) end
     for _, input in ipairs(cameraBindings) do justPressed(input,active.pc) end
@@ -1234,6 +1307,7 @@ local function startPlacement(active)
     if active.raised then raiseOrLower() end
     subjects.start(active)
     updateLabels(active)
+    audio.play(active,"start",gameplay():GetRealTimeSeconds(active.pc))
 end
 
 local function cancelKeyCapture(active)
@@ -1241,11 +1315,14 @@ local function cancelKeyCapture(active)
 end
 
 local function changeKeyPage(active, page)
+    local switching = page and active.keyPage and page~=active.keyPage
+    if page and page==active.keyPage then return end
     active.keyPage = page
     cancelKeyCapture(active)
     buildOptions(active,active.studioRect)
     if page then
         active.studio.focus("bindKey",binds.groups[page][2][1])
+        if switching then audio.play(active,"tab",gameplay():GetRealTimeSeconds(active.pc)) end
     else
         active.studio.focus("keybinds")
     end
@@ -1270,6 +1347,7 @@ local function studioExposure(active, target, pressed)
         step = pressed.right and 1 or -1
     end
     if pending or not item then return end
+    local previousMode, previousAuto = exposure.mode, exposure.auto
     if item == "exposureMode" then
         exposure.mode = target and target.step or ((exposure.mode-1+(step or 1))%#exposure.modes+1)
         active.studio.focus("exposureMode",exposure.mode)
@@ -1281,6 +1359,11 @@ local function studioExposure(active, target, pressed)
         return
     end
     updateExposure(active,true)
+    if item=="exposureMode" and previousMode~=exposure.mode then
+        audio.play(active,"exposure",gameplay():GetRealTimeSeconds(active.pc))
+    elseif item=="auto" and previousAuto~=exposure.auto then
+        audio.play(active,"autoiso",gameplay():GetRealTimeSeconds(active.pc))
+    end
     refreshStudio(active)
     if item ~= "exposureMode" and not binds.persist() then
         active.studio.notice("Could not save exposure settings.")
@@ -1331,9 +1414,12 @@ end
 
 local function studioOutput(active,target,pressed)
     if (target and target.action=="outputBack") or pad.pressed.b then
+        local focus=active.playback and "playback" or "outputOpen"
+        if active.playback then active.playback.close() end
+        active.playback=nil
         active.outputPage=nil
         buildOptions(active,active.studioRect)
-        active.studio.focus("outputOpen",nil,1)
+        active.studio.focus(focus,nil,1)
         return
     end
     if pressed.up or pressed.down then
@@ -1349,6 +1435,14 @@ local function studioOutput(active,target,pressed)
         refreshStudio(active)
         if not ok then active.studio.notice("Could not save output settings.") end
     end
+end
+
+local function switchStudioCard(active, card, now)
+    if not card or card==active.studioCard then return false end
+    active.studioCard=card
+    refreshStudio(active)
+    audio.play(active,"tab",now)
+    return true
 end
 
 local function studioTick(active, now, tab)
@@ -1384,13 +1478,13 @@ local function studioTick(active, now, tab)
     local pointerX,pointerY=mouse.X,mouse.Y
     if active.studio.mapPointer then pointerX,pointerY=active.studio.mapPointer(pointerX,pointerY) end
     local target = active.studio.pointer(not active.controller and pointerX,not active.controller and pointerY,pressed.click)
-    if active.controller and (pad.pressed.lb or pad.pressed.rb) then tab = pad.pressed.lb end
+    if active.controller and (pad.pressed.lb or pad.pressed.rb) then tab = pad.pressed.lb==true end
     if tab ~= nil then
         active.studio.tab(tab)
         local focused = active.studio.focused()
-        if type(focused.card)=="number" then
-            active.studioCard = focused.card
-            refreshStudio(active)
+        if not focused then return end
+        if type(focused.card)~="number" or not switchStudioCard(active,focused.card,now) then
+            audio.play(active,"navigate",now)
         end
         if active.keyReset and focused.action ~= "bindReset" then
             active.keyReset,active.keyNotice = nil,nil
@@ -1400,6 +1494,17 @@ local function studioTick(active, now, tab)
     end
     local focused = active.studio.focused()
     if not pressed.click and pressed.enter then target = focused end
+    -- A specific camera action takes precedence over generic menu feedback.
+    local switching=not active.exposurePage and not active.outputPage and not active.playback
+        and ((target and (target.action=="card" or target.action=="bindPage"))
+            or (not target and (pressed.left or pressed.right)))
+    if not switching and not active.keyCapture and not pressed.finder and not pad.pressed.b then
+        if target and (pressed.enter or pressed.select or pressed.click) then
+            audio.play(active,"select",now)
+        elseif pressed.left or pressed.right or pressed.up or pressed.down then
+            audio.play(active,"navigate",now)
+        end
+    end
     if pressed.finder and not active.keyCapture then
         openViewfinder(active)
         return
@@ -1450,6 +1555,26 @@ local function studioTick(active, now, tab)
         openViewfinder(active)
         return
     end
+    if active.playback then
+        local page=active.playback
+        if pad.pressed.b or (target and target.action=="playbackBack") then
+            studioOutput(active,{action="outputBack"},{})
+            return
+        end
+        local direction=target and target.action=="browse" and target.step
+            or pressed.left and -1 or pressed.right and 1
+        if direction and page.files and #page.files>0 then
+            page.index=math.max(1,math.min(#page.files,page.index+direction))
+        end
+        active.studio.tick(now)
+        return
+    end
+    if target and target.action=="playback" then
+        active.playback=photos.playback()
+        buildOptions(active,active.studioRect)
+        active.studio.focus("browse",1)
+        return
+    end
     if active.exposurePage then
         studioExposure(active,target,pressed)
         return
@@ -1470,6 +1595,10 @@ local function studioTick(active, now, tab)
         return
     end
     if pad.pressed.b then closeOptions(active); return end
+    if target and target.action == "flash" then
+        toggleFlash()
+        return
+    end
     if target and target.action == "dofBoost" then
         if pending then active.studio.notice("Wait for the photo to finish saving."); return end
         active.studioCard = lensCard
@@ -1518,10 +1647,7 @@ local function studioTick(active, now, tab)
         nextCard = (active.studioCard - 1 + (pressed.right and 1 or -1)) % #studioCards + 1
         active.studio.focus()
     end
-    if nextCard and nextCard ~= active.studioCard then
-        active.studioCard = nextCard
-        refreshStudio(active)
-    end
+    switchStudioCard(active,nextCard,now)
     local step = pressed.up and 1 or (pressed.down and -1 or 0)
     local select = pressed.select or pressed.enter
     local portrait = pressed.portrait
@@ -1531,6 +1657,11 @@ local function studioTick(active, now, tab)
         portrait = target.action == "portrait"
     end
     local card = studioCards[active.studioCard]
+    if card=="about" and active.studio.pageCredits then
+        if target and target.action=="credits" then step=target.step
+        elseif select then step=1 end
+        if step~=0 then active.studio.pageCredits(step) end
+    end
     if (select and card == "exposure") or (target and target.action == "exposureOpen") then
         active.exposurePage = true
         buildOptions(active,active.studioRect)
@@ -1612,6 +1743,7 @@ local function controllerTick(active, now)
         if active.raised and key.b and not pending and exposure.mode ~= 1 then
             exposure.auto = not exposure.auto
             updateExposure(active,true)
+            audio.play(active,"autoiso",now)
             local saved = binds.persist()
             updateLabels(active,saved and (exposure.auto and "AUTO ISO ON" or "AUTO ISO OFF") or "COULD NOT SAVE AUTO ISO")
         end
@@ -1663,8 +1795,22 @@ local function loadPhotoSettings(saved)
     rawOutput.load(saved)
 end
 
+-- Prime the media backend on the first available controller, including
+-- the title screen. Keep polling input while the silent open completes.
+local mediaDeadline
+local mediaPrimed=false
+local function pollCameraWarmup(pc)
+    if not mediaPrimed and valid(pc) then
+        mediaPrimed=true
+        if audio.prepare(pc) then mediaDeadline=os.clock()+.06 end
+    elseif mediaDeadline and os.clock()>=mediaDeadline then
+        mediaDeadline=nil
+        audio.finishPreparation()
+    end
+    if not mediaDeadline and warmIndex and (not state or state.assembling) then warmCamera(pc) end
+end
+
 local function pollPhotoJobs(pc)
-    if warmIndex and (not state or state.assembling) then warmCamera(pc) end
     local busy=rawOutput.busy()
     if busy or photoSaving(pending) then
         local now=valid(pc) and gameplay():GetRealTimeSeconds(pc) or 0
@@ -1689,7 +1835,7 @@ end
 
 -- Module factories also parse nested Lua files. Run one stage per tick on
 -- the game thread, dropping all closures once initialization completes.
-local mediaDeadline
+
 local startupFiles={}
 local startup = {
     function()
@@ -1717,13 +1863,6 @@ local startup = {
     function() rawOutput = dofile(scriptPath .. "dng.lua")(scriptPath, function(message) print("[VHOLUME DNG] "..tostring(message).."\n") end) end,
     function() cameraInput = dofile(scriptPath .. "camera_input.lua")(ue,binds) end,
     function() audio = dofile(scriptPath .. "audio.lua")(ue, assetPath, log) end,
-    function()
-        audio.prepare(localPlayer())
-        -- Media startup finishes on a later engine tick. Budget up to
-        -- 60 ms before more Lua file loads. Keep polling
-        -- the controls, including during a mid-level script reload.
-        mediaDeadline=os.clock()+.06
-    end,
     function() optics = dofile(scriptPath .. "optics.lua")(ue, system, cameraPose, updateFocusLabels, binds, exposure) end,
     function() subjects = dofile(scriptPath .. "subjects.lua")(ue, system, cameraPose, log) end,
     function() meter = dofile(scriptPath .. "meter.lua")(ue, cameraPose, log, exposure.sceneCalibrationEV) end,
@@ -1737,11 +1876,10 @@ local startup = {
         startupFiles=nil
     end,
     function()
-        audio.finishPreparation()
         tabKey.key=binds.raw("Tab")
         studioInputs.click.key=binds.raw("LeftMouseButton")
         studioInputs.enter.key=binds.raw("Enter")
-        log("Photo Camera 1.1.3 ready. Press 5 for camera mode or 6 for Camera Settings.")
+        log("Photo Camera "..cameraVersion.." ready. Press 5 for camera mode or 6 for Camera Settings.")
     end,
 }
 local earlyAction, earlyBindingsLoaded
@@ -1790,6 +1928,7 @@ local function pollFrame(pc)
         bindingsLoaded = true
     end
     if bindingsLoaded then
+        pollCameraWarmup(pc)
         local message = pollPhotoJobs(pc)
         if message then
             if state and state.studio then refreshStudio(state); state.studio.notice(message)
@@ -1807,11 +1946,6 @@ end
 local function tick()
     if startup then
         if startup.failed then return end
-        if mediaDeadline and os.clock()<mediaDeadline then
-            guarded(readEarlyInput)
-            return
-        end
-        mediaDeadline=nil
         local ok,err=pcall(table.remove(startup,1))
         if not ok then
             if audio then audio.finishPreparation() end
@@ -1930,7 +2064,7 @@ local function tick()
         end
         local tab = justPressed(tabKey,pc)
         if state and state.studio then
-            if options and state.outputPage then
+            if options and (state.outputPage or state.playback) then
                 studioOutput(state,{action="outputBack"},{})
                 return
             end
@@ -2029,7 +2163,7 @@ local function tick()
                 active.lastEffect = nil
             end
             active.ui.pulseControl(focusInput, now)
-            audio.play(active, "focus", now)
+            audio.play(active, focusInput=="fine" and "fine" or "focus", now)
         end
         active.ui.tickEffects(now)
         if now >= (active.layoutCheck or 0) then
@@ -2060,6 +2194,8 @@ RegisterLoadMapPreHook(function()
     end
     textures={}
     if audio then audio.finishPreparation() end
+    if mediaDeadline then mediaPrimed=false end
+    mediaDeadline=nil
     earlyAction=nil
     warmIndex=1
     if viewmodel then viewmodel.cancelPreparation() end

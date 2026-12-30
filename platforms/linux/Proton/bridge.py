@@ -1,5 +1,6 @@
 """Run Proton with UE4SS and service the camera's native Linux folder requests."""
 
+import hashlib
 import json
 import os
 import re
@@ -147,10 +148,53 @@ class FolderService:
         return 'OK\n' + selected
 
     def handle(self, action, value):
-        if action not in ('Choose', 'Open', 'Prepare'):
+        if action not in ('Choose', 'Open', 'Prepare', 'List', 'Preview'):
             raise ValueError('Unknown folder request')
         prefix = prefix_path(self.config, self.env)
         path = unix_path(value, prefix)
+        if action == 'List':
+            files = []
+            if path.is_dir():
+                for item in path.iterdir():
+                    if item.is_symlink() or not item.is_file() or item.suffix.lower() not in ('.png','.jpg','.jpeg','.exr'):
+                        continue
+                    if '.part.' in item.name.lower() or any(c in item.name for c in '\r\n:'):
+                        continue
+                    stat = item.stat()
+                    if stat.st_size:
+                        files.append((stat.st_mtime_ns,item.name))
+            names = {name.lower() for _,name in files}
+            return 'OK\n' + '\n'.join(name for _,name in sorted(files,reverse=True)
+                if not (name.lower().endswith('.exr') and name[:-4].lower()+'.png' in names))
+        if action == 'Preview':
+            if path.is_symlink() or not path.is_file() or path.suffix.lower() not in ('.png','.jpg','.jpeg','.exr'):
+                return 'ERROR'
+            try:
+                from PIL import Image
+            except ImportError:
+                return 'OK\n' + value
+            if path.suffix.lower()=='.exr':
+                return 'OK\n' + value
+            stat = path.stat()
+            key = hashlib.sha256(f'{path}|{stat.st_size}|{stat.st_mtime_ns}'.encode()).hexdigest()
+            target = self.ipc / ('preview-'+key+'.jpg')
+            # The IPC directory can sit outside the prefix. Keep playback usable
+            # on installations without a drive mapping for the game directory.
+            try:
+                preview_path = windows_path(target, prefix).rstrip('/')
+            except ValueError:
+                return 'OK\n' + value
+            if not target.is_file():
+                with Image.open(path) as image:
+                    image.thumbnail((768,768))
+                    temporary = target.with_suffix('.tmp')
+                    image.convert('RGB').save(temporary,format='JPEG',quality=90)
+                    temporary.replace(target)
+                cache = sorted(self.ipc.glob('preview-*.jpg'),key=lambda p:p.stat().st_mtime_ns,reverse=True)
+                for stale in cache[512:]:
+                    if re.fullmatch(r'preview-[a-f0-9]{64}\.jpg',stale.name):
+                        stale.unlink(missing_ok=True)
+            return 'OK\n' + preview_path
         if action == 'Choose':
             return self.choose(path)
         prepare(path)

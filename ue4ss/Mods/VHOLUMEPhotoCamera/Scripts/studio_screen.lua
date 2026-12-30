@@ -3,6 +3,39 @@
 -- Pointer input is a ray/plane intersection, so controls follow perspective.
 return function(ue,cameraPose,log)
     local screen={width=1024,height=576,physicalWidth=10,physicalHeight=5.625}
+    local inspectDuration=.28
+    local inspectFov=36
+    local setFov='/Script/Engine.CameraComponent:SetFieldOfView'
+    local setView='/Script/Engine.PlayerController:SetViewTargetWithBlend'
+    local getFov='/Script/Engine.PlayerCameraManager:GetFOVAngle'
+    local panelOffset=-2.79
+    local sensorWidth=36
+    local function setDisplayLight(body)
+        local light=.4+.6*(body.inspectAmount or 0)
+        ue.call('/Script/Engine.MaterialInstanceDynamic:SetVectorParameterValue',body.displayMaterial,
+            FName('TintColorAndOpacity'),{R=light,G=light,B=light,A=1})
+    end
+    -- Keep the LCD in focus as the arm moves. Solve for the aperture at
+    -- the blended FOV so the zoom doesn't bunch the blur up at the end.
+    function screen.focus(active,body,depth)
+        local amount=body.inspectAmount or 0
+        if amount<=0 or not ue.valid(body.inspectorLens) then return end
+        -- Direct Settings entry overlaps the longer equip animation. The
+        -- screen can still move after the inspection blend reaches one.
+        local distance=math.max(10,depth+panelOffset)
+        if body.focusAmount==amount and body.focusDistance==distance then return end
+        local manager=active.pc.PlayerCameraManager
+        if not ue.valid(manager) then return end
+        local fov=ue.call(getFov,manager)
+        local focal=.5*sensorWidth/math.tan(math.rad(math.max(1,math.min(150,fov)))*.5)
+        -- Thin-lens circle of confusion for a distant object, in mm.
+        local diameter=.02*sensorWidth*amount
+        local aperture=focal*focal/(diameter*math.max(1,10*distance-focal))
+        local pp=body.inspectorLens.PostProcessSettings
+        pp.DepthOfFieldFocalDistance=distance
+        pp.DepthOfFieldFstop=math.max(1,math.min(256,aperture))
+        body.focusAmount,body.focusDistance=amount,distance
+    end
     local actor="/Script/Engine.Actor:"
     local scene="/Script/Engine.SceneComponent:"
     local primitive='/Script/Engine.PrimitiveComponent:'
@@ -49,9 +82,22 @@ return function(ue,cameraPose,log)
             local target=samePawn and active.raised and ue.valid(active.camera) and active.camera
                 or (ue.valid(pawn) and pawn or active.pc)
             if ue.valid(target) then
-                ue.call("/Script/Engine.PlayerController:SetViewTargetWithBlend",active.pc,target,blend,1,0,false)
+                ue.call(setView,active.pc,target,blend,1,0,false)
             end
         end
+    end
+    -- Reversing a pending UE blend back to its source cancels the blend
+    -- immediately. Hold the current framing on our own lens before reversing.
+    local function reverseBlend(active,body)
+        if not body.inspectMove or not ue.valid(active.pc) or not ue.valid(body.inspectorLens)
+                or not ue.valid(body.inspector) or not ue.valid(active.pc.PlayerCameraManager) then return end
+        local fov=ue.call(getFov,active.pc.PlayerCameraManager)
+        ue.call(setFov,body.inspectorLens,fov)
+        -- UE ignores a cut to a target that is already pending. Cancel
+        -- that target first. Both changes happen before the next frame.
+        if body.inspectMove.to==1 then restoreView(active,body,0) end
+        ue.call(setView,active.pc,body.inspector,0,1,0,false)
+        return fov
     end
     function screen.close(active,now)
         local body=active.viewmodel
@@ -62,8 +108,9 @@ return function(ue,cameraPose,log)
         if ue.valid(body.actor) and ue.valid(active.pawn) then
             ue.call(actor..'SetOwner',body.actor,active.raised and ue.valid(active.camera) and active.camera or active.pawn)
         end
-        body.inspectMove={from=body.inspectAmount or 0,to=0,time=now,duration=.28}
-        restoreView(active,body,.28)
+        reverseBlend(active,body)
+        body.inspectMove={from=body.inspectAmount or 0,to=0,time=now,duration=inspectDuration}
+        restoreView(active,body,inspectDuration)
     end
     function screen.release(active,body)
         local firstError
@@ -97,7 +144,7 @@ return function(ue,cameraPose,log)
             assert(ue.call(scene.."K2_AttachToComponent",body.display,body.root,FName("None"),0,0,0,false),
                 "Cannot attach the camera's rear display")
             ue.call(scene.."K2_SetRelativeLocationAndRotation",body.display,
-                {X=-2.79,Y=0,Z=-.3},{Pitch=0,Yaw=180,Roll=0},false,ue.discardHit(),true)
+                {X=panelOffset,Y=0,Z=-.3},{Pitch=0,Yaw=180,Roll=0},false,ue.discardHit(),true)
             body.panel=ue.call(actor..'AddComponentByClass',body.actor,ue.object('/Script/Engine.StaticMeshComponent'),true,identity,false)
             assert(ue.valid(body.panel),'Cannot create the physical LCD panel')
             configure(body.panel)
@@ -130,16 +177,18 @@ return function(ue,cameraPose,log)
             ue.call(actor.."SetOwner",body.inspector,active.pawn)
             body.inspectorLens=ue.call(actor.."GetComponentByClass",body.inspector,ue.object("/Script/Engine.CameraComponent"))
             assert(ue.valid(body.inspectorLens),"settings inspection camera has no lens")
-            ue.call("/Script/Engine.CameraComponent:SetFieldOfView",body.inspectorLens,36)
             ue.call("/Script/Engine.CameraComponent:SetConstraintAspectRatio",body.inspectorLens,true)
-            -- A UI inspection lens must not inherit level DOF/motion blur over
-            -- the text. These overrides affect only this temporary view actor.
             local pp=body.inspectorLens.PostProcessSettings
-            pp.bOverride_DepthOfFieldFocalDistance=true;pp.DepthOfFieldFocalDistance=0
+            pp.bOverride_VignetteIntensity=true;pp.VignetteIntensity=0
+            pp.bOverride_DepthOfFieldFocalDistance=true
+            pp.bOverride_DepthOfFieldFstop=true
+            pp.bOverride_DepthOfFieldSensorWidth=true;pp.DepthOfFieldSensorWidth=sensorWidth
+            pp.DepthOfFieldFocalDistance=0
+            body.focusAmount,body.focusDistance=nil,nil
             pp.bOverride_MotionBlurAmount=true;pp.MotionBlurAmount=0
             pp.bOverride_BloomIntensity=true;pp.BloomIntensity=0
             pp.bOverride_GrainIntensity=true;pp.GrainIntensity=0
-            body.inspectorLens.PostProcessBlendWeight=1
+            body.inspectorLens.PostProcessBlendWeight=0
         end
         if inspect then ue.call("/Script/Engine.CameraComponent:SetAspectRatio",body.inspectorLens,rect.width/rect.height) end
         body.displayUI=ui
@@ -148,16 +197,19 @@ return function(ue,cameraPose,log)
         end
         ui.renderer.tick(now)
         ue.call(material..'SetTextureParameterValue',body.displayMaterial,FName('SlateUI'),target)
-        local luminance=inspect and 1 or .4
-        ue.call(material..'SetVectorParameterValue',body.displayMaterial,FName('TintColorAndOpacity'),{R=luminance,G=luminance,B=luminance,A=1})
+        setDisplayLight(body)
         if log then log('LCD Canvas bound ('..(inspect and 'Camera Settings' or 'camera')..'): '..tostring(ui.renderer.pixelWidth or screen.width)..'x'..tostring(ui.renderer.pixelHeight or screen.height)) end
         if inspect and not body.inspecting then
             -- The inspection CameraActor is the view actor. Merely owning
             -- both actors with the pawn leaves the presentation invisible.
             ue.call(actor..'SetOwner',body.actor,body.inspector)
             body.inspecting=true
-            body.inspectMove={from=body.inspectAmount or 0,to=1,time=now,duration=.28}
-            ue.call("/Script/Engine.PlayerController:SetViewTargetWithBlend",active.pc,body.inspector,.28,1,0,false)
+            local fromFov=reverseBlend(active,body)
+            body.inspectMove={from=body.inspectAmount or 0,to=1,time=now,duration=inspectDuration,fromFov=fromFov}
+            if not fromFov then
+                ue.call(setFov,body.inspectorLens,inspectFov)
+                ue.call(setView,active.pc,body.inspector,inspectDuration,1,0,false)
+            end
         end
         ui.mapPointer=function(px,py)
             if not px or not py or not body.inspecting or (body.inspectAmount or 0)<.999
@@ -199,8 +251,24 @@ return function(ue,cameraPose,log)
         local move=body.inspectMove
         if move then
             local t=math.min(1,math.max(0,(now-move.time)/move.duration))
-            body.inspectAmount=move.from+(move.to-move.from)*t*t*(3-2*t)
-            if t==1 then body.inspectMove=nil end
+            local eased=t*t*(3-2*t)
+            body.inspectAmount=move.from+(move.to-move.from)*eased
+            -- Fade out our overrides before Unreal drops the outgoing view.
+            -- Let the level supply its own edge shading and bloom again.
+            local amount=body.inspectAmount
+            if ue.valid(body.inspectorLens) then body.inspectorLens.PostProcessBlendWeight=amount*amount end
+            if active.raised and ue.valid(active.lens) then active.lens.PostProcessBlendWeight=1-amount end
+            if ue.valid(body.displayMaterial) then setDisplayLight(body) end
+            if move.fromFov and ue.valid(body.inspectorLens) then
+                ue.call(setFov,body.inspectorLens,move.fromFov+(inspectFov-move.fromFov)*eased)
+            end
+            if t==1 then
+                body.inspectMove=nil
+                if move.to==0 and ue.valid(body.inspectorLens) then
+                    body.inspectorLens.PostProcessSettings.DepthOfFieldFocalDistance=0
+                    body.focusAmount,body.focusDistance=nil,nil
+                end
+            end
         end
         if body.inspecting then
             assert(ue.valid(body.inspector) and ue.valid(body.display),"Settings display left the world")

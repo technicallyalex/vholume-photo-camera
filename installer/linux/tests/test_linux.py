@@ -72,14 +72,13 @@ class InstallerTests(Fixtures):
         expected={prefix+'Scripts/'+name:(MOD/'Scripts'/name).read_bytes()
                   for name in ('main.lua','studio_ui.lua','capture_settings.lua')}
         main=expected[prefix+'Scripts/main.lua'].decode()
-        main=re.sub(r'Photo Camera \d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)? ready','Photo Camera '+installer.VERSION+' ready',main)
-        main=re.sub(r'"build":"\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?"','"build":"'+installer.VERSION+'"',main)
+        main=re.sub(r'local cameraVersion = "[^"]+"','local cameraVersion = "'+installer.VERSION+'"',main)
         expected[prefix+'Scripts/main.lua']=main.encode()
         with zipfile.ZipFile(PACKAGE / installer.MOD_ARCHIVE) as archive:
             for path in MOD.rglob('*'):
                 if not path.is_file() or '__pycache__' in path.parts:continue
                 relative=path.relative_to(MOD).as_posix()
-                if relative in ('Scripts/photo_folder.lua','Scripts/platform.lua','Scripts/Photo-Folder.ps1','Tools/PhotoCameraDng.exe'):continue
+                if relative in ('Scripts/photo_folder.lua','Scripts/platform.lua','Scripts/Photo-Folder.ps1','Scripts/PhotoFolder.dll','Tools/PhotoCameraDng.exe'):continue
                 self.assertEqual(expected.get(prefix+relative,path.read_bytes()),archive.read(prefix+relative),relative)
             self.assertNotIn(prefix+'Scripts/capture_settings_shared.lua',archive.namelist())
             names=archive.namelist()
@@ -128,6 +127,7 @@ class InstallerTests(Fixtures):
         self.assertTrue((target / 'Proton/Native/PhotoCameraDng').is_file())
         if sys.platform=='linux':self.assertTrue(os.access(target / 'Proton/Native/PhotoCameraDng',os.X_OK))
         self.assertFalse((target / 'Scripts/Photo-Folder.ps1').exists())
+        self.assertFalse((target / 'Scripts/PhotoFolder.dll').exists())
         self.assertEqual(installer.digest(bin_path / 'ue4ss/UE4SS.dll'), installer.LOADER_DLL_SHA256)
         (target / 'user-owned.txt').write_text('keep previous mod intact')
         settings = bin_path / 'ue4ss/VHOLUMEPhotoCamera.keys.input-preview'
@@ -348,6 +348,31 @@ class BridgeTests(Fixtures):
             self.assertEqual(tool.call_args.args[0][0], 'xdg-open')
             self.assertIn('Photo%20Folder', tool.call_args.args[0][1])
 
+    def test_playback_previews(self):
+        service = self.service()
+        folder = self.prefix / 'drive_c/Photos'
+        folder.mkdir()
+        for name in ('first.png', 'first.exr', 'second.jpg', 'third.part.png', 'raw.dng'):
+            (folder / name).write_bytes(b'fixture')
+        os.utime(folder / 'first.png', (100, 100))
+        self.assertEqual(service.handle('List', 'C:/Photos/'), 'OK\nsecond.jpg\nfirst.png')
+        original = 'C:/Photos/first.png'
+        with patch.dict(sys.modules, {'PIL': None}):
+            self.assertEqual(service.handle('Preview', original), 'OK\n' + original)
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('Pillow required for thumbnail generation')
+        Image.new('RGB', (1800, 1200), 'blue').save(folder / 'first.png')
+        self.assertEqual(service.handle('Preview', original), 'OK\n' + original)
+        service.ipc = self.prefix / 'drive_c/ipc'
+        service.ipc.mkdir()
+        preview = service.handle('Preview', original)
+        self.assertRegex(preview, r'^OK\nC:/ipc/preview-[0-9a-f]{64}\.jpg$')
+        with Image.open(bridge.unix_path(preview[3:], self.prefix)) as image:
+            self.assertEqual(image.size, (768, 512))
+        self.assertEqual(service.handle('Preview', original), preview)
+
     def test_atomic_request_reply_and_unknown_action(self):
         service = self.service()
         request = service.ipc / 'request-100-1.txt'
@@ -439,6 +464,17 @@ class BridgeTests(Fixtures):
         choose.with_name(choose.name.replace('request-', 'reply-')).write_text('CANCELLED')
         choose.unlink()
         run('assert(photos.poll()=="PHOTO FOLDER UNCHANGED");assert(photos.directory()==' + json.dumps(selected) + ')')
+        run('page=photos.playback();assert(page.status=="LOADING PHOTOS")')
+        for action, path, reply in [('List', selected, 'new.png\nold.jpg'),
+                                    ('Preview', selected + 'new.png', 'C:/cache/new.jpg')]:
+            request = next(ipc.glob('request-*.txt'))
+            self.assertEqual(request.read_text(), action + '\n' + path)
+            request.with_name(request.name.replace('request-', 'reply-')).write_bytes(('OK\n' + reply).encode())
+            request.unlink()
+            run('photos.poll()')
+            if action == 'List':
+                run('assert(page.files[1]=="new.png" and page.files[2]=="old.jpg");assert(not page.preview())')
+        run('assert(page.preview()=="C:/cache/new.jpg");page.close()')
         (ipc / 'ready').unlink()
         run('assert(not photos.prepare());assert(photos.open()=="USE THE LINUX STEAM LAUNCH OPTION")')
 

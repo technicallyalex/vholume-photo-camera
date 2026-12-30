@@ -27,15 +27,21 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--loader-bundle',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--version',default='1.1.3')
+    parser.add_argument('--version',default='1.1.4')
     args=parser.parse_args();assert re.fullmatch(r'\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?',args.version)
     root=Path(__file__).resolve().parents[2];mod=root/'ue4ss/Mods/VHOLUMEPhotoCamera'
     files=sorted(p for p in mod.rglob('*') if p.is_file() and '__pycache__' not in p.parts)
-    assert len(files)==132,len(files)
+    assert len(files)==212,len(files)
+    assert len(list((mod/'Assets/Sounds').glob('*.mp4')))==33
+    assert len(list((mod/'Assets/Sounds/Variations').glob('*.mp4')))==36
+    assert (mod/'Assets/Sounds/Credits.txt').is_file()
+    assert len(list((mod/'Assets/Sounds/Timed').glob('*.mp4')))==22
+    assert (mod/'Assets/Sounds/shutter-credits.txt').is_file()
     assert all(not p.is_symlink() for p in files)
     prefix='ue4ss/Mods/VHOLUMEPhotoCamera/'
     entries={prefix+p.relative_to(mod).as_posix():p.read_bytes() for p in files}
     del entries[prefix+'Scripts/Photo-Folder.ps1'];del entries[prefix+'Tools/PhotoCameraDng.exe']
+    del entries[prefix+'Scripts/PhotoFolder.dll']
     overlay=root/'platforms/linux'
     for p in sorted(overlay.rglob('*')):
         if not p.is_file() or '__pycache__' in p.parts:continue
@@ -45,8 +51,7 @@ def main():
         entries[prefix+name]=p.read_bytes()
     main_key=prefix+'Scripts/main.lua'
     body=entries[main_key].decode('utf-8')
-    body,n=re.subn(r'Photo Camera \d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)? ready','Photo Camera '+args.version+' ready',body);assert n==1
-    body,n=re.subn(r'"build":"\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?"','"build":"'+args.version+'"',body);assert n==1
+    body,n=re.subn(r'local cameraVersion = "[^"]+"','local cameraVersion = "'+args.version+'"',body);assert n==1
     entries[main_key]=body.encode('utf-8')
     native=entries[prefix+'Proton/Native/PhotoCameraDng']
     assert native[:4]==b'\x7fELF' and native[18:20]==b'\x3e\x00','Expected Linux x86-64 native DNG converter'

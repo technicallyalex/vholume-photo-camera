@@ -4,9 +4,9 @@
 
 A photography mod for VHOLUME with an optical viewfinder, dedicated controller controls, and modifier-plus-scrollwheel adjustments for the camera's core settings.
 
-**Version 1.1.3** fixes a memory leak and reduces stuttering when you equip the camera, raise the viewfinder or open Camera Settings. [Patch notes](RELEASE-NOTES.md)
+**Version 1.1.4** adds a hotshoe flash, photo playback on the rear screen, new camera sounds and movement-aware animations. [Patch notes](RELEASE-NOTES.md)
 
-[Windows v1.1.3 installer](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.3/VHOLUME-Photo-Camera-v1.1.3-Windows-Installer.zip) · [Linux / Proton v1.1.3 (experimental)](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.3/VHOLUME-Photo-Camera-v1.1.3-Linux-Proton.zip) · [Installation](#downloads-and-installation) · [Controls](GUIDE.md)
+[Windows v1.1.4 installer](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.4/VHOLUME-Photo-Camera-v1.1.4-Windows-Installer.zip) · [Linux / Proton v1.1.4 (experimental)](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.4/VHOLUME-Photo-Camera-v1.1.4-Linux-Proton.zip) · [Installation](#downloads-and-installation) · [Controls](GUIDE.md)
 
 ![The handheld camera overlooking Conapt with the live eyepiece and rear display visible](examples/v1.1.2/handheld-camera.png)
 
@@ -29,7 +29,7 @@ Letter modifiers are editable in **Camera Settings > Keybinds > Wheel**. Camera 
 
 ## Full-resolution photos and RAW editing
 
-Version 1.1.3 uses **game resolution only** on Windows and Proton. Photos fit within the current viewport while preserving the selected aspect ratio and portrait orientation. The camera renders the complete framed photo directly and never changes the game's video settings. Old size presets are ignored while your output format is retained.
+Version 1.1.4 uses **game resolution only** on Windows and Proton. Photos fit within the current viewport while preserving the selected aspect ratio and portrait orientation. The camera renders the complete framed photo directly and never changes the game's video settings. Old size presets are ignored while your output format is retained.
 
 | Format | What it saves |
 | --- | --- |
@@ -69,12 +69,12 @@ Camera Settings groups Photos, Lens, Film, Frame, Exposure and Subjects into con
 
 ## Downloads and installation
 
-Version 1.1.3 is available for Windows and as an experimental Linux build for Steam Proton.
+Version 1.1.4 is available for Windows and as an experimental Linux build for Steam Proton.
 
 | Platform | Version | Downloads |
 | --- | --- | --- |
-| Windows | [v1.1.3](https://github.com/technicallyalex/vholume-photo-camera/releases/tag/v1.1.3) | [Installer](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.3/VHOLUME-Photo-Camera-v1.1.3-Windows-Installer.zip) · [Manual ZIP](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.3/VHOLUME-Photo-Camera-v1.1.3-Windows-Manual.zip) · [SHA-256](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.3/SHA256SUMS.txt) |
-| Linux / Proton | [v1.1.3](https://github.com/technicallyalex/vholume-photo-camera/releases/tag/v1.1.3) | [Experimental installer](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.3/VHOLUME-Photo-Camera-v1.1.3-Linux-Proton.zip) |
+| Windows | [v1.1.4](https://github.com/technicallyalex/vholume-photo-camera/releases/tag/v1.1.4) | [Installer](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.4/VHOLUME-Photo-Camera-v1.1.4-Windows-Installer.zip) · [Manual ZIP](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.4/VHOLUME-Photo-Camera-v1.1.4-Windows-Manual.zip) · [SHA-256](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.4/SHA256SUMS.txt) |
+| Linux / Proton | [v1.1.4](https://github.com/technicallyalex/vholume-photo-camera/releases/tag/v1.1.4) | [Experimental installer](https://github.com/technicallyalex/vholume-photo-camera/releases/download/v1.1.4/VHOLUME-Photo-Camera-v1.1.4-Linux-Proton.zip) |
 
 [Patch notes](RELEASE-NOTES.md) · [Earlier releases](https://github.com/technicallyalex/vholume-photo-camera/releases)
 
@@ -86,7 +86,7 @@ Photos default to `%LOCALAPPDATA%\VHOLUME\Saved\Screenshots\Windows` on Windows,
 
 ## Compatibility
 
-Windows testing used Steam build **27627128** with experimental **UE4SS 4.0.0-83-gbe802251**. The memory fix requires the bundled loader. Some stuttering can still occur during movement or after loading. A reported level-change crash after extended play remains under investigation. Live Proton capture and shutdown, physical controllers, Steam Input, speaker playback and Lightroom remain unverified for v1.1.3.
+Windows testing used Steam build **27627128** with experimental **UE4SS 4.0.0-83-gbe802251**. The memory fix requires the bundled loader. A brief hitch can still occur during startup or when equipping the camera immediately after loading. A reported level-change crash after extended play remains under investigation. Live Proton capture and shutdown, physical controllers, Steam Input, speaker playback and Lightroom remain unverified for v1.1.4.
 
 ## Example photos
 

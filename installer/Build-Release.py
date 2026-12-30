@@ -30,20 +30,30 @@ def main():
     parser.add_argument('--loader-bundle', type=Path, required=True,
                         help='Verified upstream UE4SS v4.0.0-83-gbe802251 ZIP')
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--version', default='1.1.3', help='Expected camera version banner')
+    parser.add_argument('--version', default='1.1.4', help='Expected camera version banner')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     mod = root / 'ue4ss/Mods/VHOLUMEPhotoCamera'
     files = sorted(p for p in mod.rglob('*') if p.is_file())
-    assert len(files) == 132, 'Unexpected release payload'
-    assert not any(p.is_symlink() or (p.suffix.lower() not in ('.lua', '.png', '.tga', '.mp4', '.ps1', '.txt') and p.relative_to(mod).as_posix() != 'Tools/PhotoCameraDng.exe') for p in files)
+    assert len(files) == 212, 'Unexpected release payload'
+    assert (mod / 'Scripts/PhotoFolder.dll').is_file()
+    assert len(list((mod / 'Assets/Sounds').glob('*.mp4'))) == 33
+    assert len(list((mod / 'Assets/Sounds/Variations').glob('*.mp4'))) == 36
+    assert (mod / 'Assets/Sounds/Credits.txt').is_file()
+    assert len(list((mod / 'Assets/Sounds/Timed').glob('*.mp4'))) == 22
+    assert (mod / 'Assets/Sounds/shutter-credits.txt').is_file()
+    windows_helpers = {'Tools/PhotoCameraDng.exe', 'Scripts/PhotoFolder.dll'}
+    assert not any(p.is_symlink() or (p.suffix.lower() not in ('.lua', '.png', '.tga', '.mp4', '.ps1', '.txt')
+                                      and p.relative_to(mod).as_posix() not in windows_helpers) for p in files)
     assert re.fullmatch(r'\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?', args.version)
-    assert ('Photo Camera ' + args.version + ' ready') in (mod / 'Scripts/main.lua').read_text(encoding='utf-8')
+    assert ('local cameraVersion = "' + args.version + '"') in (mod / 'Scripts/main.lua').read_text(encoding='utf-8')
     args.output.mkdir(parents=True, exist_ok=True)
     entries = {p.relative_to(root).as_posix(): p.read_bytes() for p in files}
     entries['README.md'] = (root / 'GUIDE.md').read_bytes()
     for name in ('GUIDE.md','LINUX.md','RELEASE-NOTES.md'):
         entries[name]=(root/name).read_bytes()
+    for name in ('PhotoFolder.cpp', 'Build.ps1'):
+        entries['source/PhotoFolder/' + name] = (root / 'tools/folders' / name).read_bytes()
     for name in ('LinearDng.cs', 'Build.ps1', 'Build-Linux.sh', 'NativeDng.csproj', 'NATIVE-BUILD.json', 'LICENSE.txt', 'README.md'):
         entries['source/DNG/' + name] = (root / 'tools/dng' / name).read_bytes()
     from loader_bundle import build_loader

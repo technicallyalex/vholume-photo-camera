@@ -6,7 +6,8 @@ return function(ue, log, exposure)
             {"studio","Toggle Camera Settings","Six"}, {"finder","Raise / lower finder","RightMouseButton"},
             {"shoot","Shutter / place subject","LeftMouseButton"},
             {"lensPrev","Previous lens","LeftBracket"}, {"lensNext","Next lens","RightBracket"},
-            {"walk","Toggle slow walk","V"}, {"frame","Rotate frame","P"}},
+            {"walk","Toggle slow walk","V"}, {"frame","Rotate frame","P"},
+            {"flashKey","Toggle flash","H"}},
         {"Focus",
             {"af","Single-shot autofocus","MiddleMouseButton"}, {"mode","Auto / manual focus","F"},
             {"dof","Toggle depth of field","B"}, {"focusFar","Focus farther","MouseScrollUp"},
@@ -237,7 +238,7 @@ return function(ue, log, exposure)
         local function include(name)
             if not seen[name] then keys[#keys+1]=name; seen[name]=true end
         end
-        for _,id in ipairs({"equip","studio","finder","shoot","lensPrev","lensNext","walk","frame",
+        for _,id in ipairs({"equip","studio","finder","shoot","lensPrev","lensNext","walk","frame","flashKey",
             "af","mode","dof","focusFar","focusNear","fine","apertureDown","apertureUp",
             "dialLens","dialFilm","dialRatio","dialMode"}) do include(current[id]) end
         for _,name in ipairs({"MouseWheelAxis","LeftControl","RightControl","LeftAlt","RightAlt","RightShift",

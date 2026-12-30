@@ -26,26 +26,88 @@ return function(ue, assetPath, log)
         -- Retain the player through the component's reflected media asset field.
         channel.component.MediaPlayer = channel.player
         ue.call("/Script/Engine.Actor:FinishAddComponent", active.pc, channel.component, true, relativeTransform)
-        ue.call(synth .. "SetVolumeMultiplier", channel.component, name == "dial" and .32 or .62)
+        local volume = name == "dial" and .32 or name == "tab" and .95 or name == "button" and .90 or .62
+        ue.call(synth .. "SetVolumeMultiplier", channel.component, volume)
         ue.call("/Script/Engine.ActorComponent:Activate", channel.component, true)
         return channel
     end
 
-    function audio.play(active, cue, now)
+    -- Older kits omit these files. Skip absent cues without muting other actions.
+    local optional = {}
+    for _, cue in ipairs({"speed","iso","exposure","autoiso","fine","ratio","film",
+        "open","navigate","tab","select","close","start","place","rotate","pose","undo","finish","saved"}) do
+        local file = io.open(assetPath .. "Sounds/" .. cue .. ".mp4", "rb")
+        optional[cue] = file ~= nil
+        if file then file:close() end
+    end
+
+    -- WMF plays each clip at its recorded rate. Keep the original first
+    -- click and vary subsequent clicks without repeating the last take.
+    local varied = {select=true,navigate=true,tab=true,focus=true,fine=true,
+        aperture=true,speed=true,iso=true,lens=true}
+    local previous = {}
+    local function playClick(player, sounds, cue)
+        local original = sounds..cue..".mp4"
+        local last = previous[cue]
+        if last and last >= 0 then
+            local take = math.random(0,3)
+            if take >= last then take = take + 1 end
+            if take ~= 0 then
+                local path = sounds.."Variations/"..cue.."-"..take..".mp4"
+                local file = io.open(path,"rb")
+                if file then
+                    file:close()
+                    if ue.call(media.."OpenFile",player,path) then
+                        previous[cue] = take
+                        return true
+                    end
+                else
+                    -- Older sound packs provide only the base recording.
+                    previous[cue] = -1
+                end
+            end
+        end
+        if varied[cue] and previous[cue] ~= -1 then previous[cue] = 0 end
+        return ue.call(media.."OpenFile",player,original)
+    end
+
+    function audio.play(active, cue, now, duration)
         if active.soundFailed then return end
-        local name = cue == "focus" and "dial" or "handling"
+        if optional[cue] == false then return end
+        local dial = cue == "focus" or cue == "fine"
+        -- A select or navigation click must not interrupt an in-flight tab cue.
+        local name = dial and "dial" or cue == "shutter" and "shutter" or cue == "tab" and "tab"
+            or cue == "select" and "button" or "handling"
         if name == "dial" and now < (active.nextDialSound or 0) then return end
         local ok, err = pcall(function()
             active.soundChannels = active.soundChannels or {}
             local channel = active.soundChannels[name] or makeChannel(active, name)
             -- VHOLUME's WMF player opens WAVs but does not play these PCM clips.
-            assert(ue.call(media .. "OpenFile", channel.player, assetPath .. "Sounds/" .. cue .. ".mp4"),
+            -- One media clock for both clicks, independent of frame rate and save time.
+            -- A timed file is named for the interval between clicks in 48 kHz samples.
+            local sounds = assetPath .. "Sounds/"
+            if name == "shutter" and duration and duration > 0 then
+                local samples = math.floor(duration * 48000 + .5)
+                if ue.call(media .. "OpenFile", channel.player, sounds .. "Timed/" .. samples .. ".mp4") then
+                    return
+                end
+                log("Timed shutter unavailable, using regular shutter")
+            end
+            assert(playClick(channel.player, sounds, cue),
                 "Could not open camera cue " .. cue)
             if name == "dial" then active.nextDialSound = now + .115 end
         end)
         if not ok then
-            active.soundFailed = true
+            if name ~= "shutter" and name ~= "tab" and name ~= "button" then active.soundFailed = true end
             log("Camera sound: " .. tostring(err))
+        end
+    end
+
+    function audio.cancelShutter(active)
+        local channel = active.soundChannels and active.soundChannels.shutter
+        if channel and ue.valid(channel.player) then
+            local ok, err = pcall(ue.call, media .. "Close", channel.player)
+            if not ok then log("Shutter cleanup: " .. tostring(err)) end
         end
     end
 
@@ -84,6 +146,7 @@ return function(ue, assetPath, log)
             audio.finishPreparation()
             log("Deferred camera sound: "..tostring(err))
         end
+        return ok
     end
 
     return audio
