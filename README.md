@@ -73,7 +73,7 @@ The shaded LCD places keybinds beside mode, shutter, aperture, ISO and lens. The
 
 Seven aspect ratios include **3:2, 4:3, 1:1, 16:9, 5:4, 21:9 and 65:24**, with portrait rotation. Sidebars stay beside the image even in wide formats.
 
-<a href="examples/v1.1.4/portrait-camera.png"><img src="examples/v1.1.4/portrait-camera.png" width="49%" alt="The handheld camera rotated into portrait orientation"></a> <a href="examples/v1.1.4/portrait-finder.png"><img src="examples/v1.1.4/portrait-finder.png" width="49%" alt="The same view framed vertically in the 50 mm viewfinder"></a>
+<a href="examples/v1.1.4/portrait-camera.png"><img src="examples/v1.1.4/portrait-camera.png" width="49%" alt="The handheld camera rotated into portrait orientation"></a> <a href="examples/v1.1.4/portrait-finder.png"><img src="examples/v1.1.4/portrait-finder.png" width="49%" alt="The same view framed vertically in the 35 mm viewfinder"></a>
 
 Camera Settings groups Photos, Lens, Film, Frame, Exposure, Subjects and About into consistent panels with rotating low-poly icons. Choose or open the output folder, configure capture settings, change keybinds, and place subjects with five poses. **G** starts subject placement; Camera Settings also has a Place Subject button. The About tab lists the installed version and credits.
 
