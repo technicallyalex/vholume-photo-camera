@@ -1,4 +1,4 @@
-"""Build the optical finder's LCD face and antialiased numeral atlas."""
+"""Build the viewfinder's LCD face and antialiased numeral atlas."""
 from pathlib import Path
 from math import exp
 

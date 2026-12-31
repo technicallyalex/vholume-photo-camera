@@ -54,7 +54,7 @@ function ue.call(path,receiver,...)
         return component
     elseif fn=='CreateDynamicMaterialInstance' then local m=object('material');m.parent=args[2];return m
     elseif fn=='SetTextureParameterValue' then receiver[args[1]]=args[2]
-    elseif fn=='SetVectorParameterValue' then receiver[args[1]]=args[2]
+    elseif fn=='SetVectorParameterValue' or fn=='SetScalarParameterValue' then receiver[args[1]]=args[2]
     elseif fn=='SetHiddenInGame' then receiver.hidden=args[1]
     elseif fn=='CreateMeshSection_LinearColor' then
         exerciseCleanup(path,receiver,4)
@@ -179,7 +179,7 @@ for _,call in ipairs(calls) do
     elseif fn=='SetCollisionEnabled' then assert(call.args[1]==0) end
 end
 assert(count.SetStaticMesh==#vm.parts and count.CreateDynamicMaterialInstance==7)
-assert(count.SetOnlyOwnerSee==#vm.parts+1)
+assert(count.SetOnlyOwnerSee==#vm.parts+2)
 for _,name in ipairs({'metal','leather','trim','rubber'}) do
     local m=a.viewmodel.materials[name]
     assert(m.parent.kind=='/Game/Materials/M_DreamUV_BC.M_DreamUV_BC' and ue.valid(m.Tex),
@@ -187,6 +187,8 @@ for _,name in ipairs({'metal','leather','trim','rubber'}) do
 end
 for _,mesh in ipairs(meshes) do
     assert(mesh.bVisibleInReflectionCaptures==false and mesh.bVisibleInRealTimeSkyCaptures==false)
+    assert(mesh.bHiddenInSceneCapture and mesh.bAffectDistanceFieldLighting==false
+        and mesh.bAffectDynamicIndirectLighting==false)
 end
 assert(#logs==0)
 vm.play(a,'raise',1);vm.tick(a,1.18,false)
@@ -256,6 +258,7 @@ assert(carried.viewmodel.hands.mesh.parent==carried.viewmodel.armRoot,'arm is ri
 near(root.relativeLocation.X,30);near(root.relativeLocation.Y,6);near(root.relativeLocation.Z,-6)
 near(root.relativeRotation.Pitch,-6);near(root.relativeRotation.Roll,-5)
 local h=carried.viewmodel.hands
+assert(h.glove.bHiddenInSceneCapture and h.operator.bHiddenInSceneCapture)
 assert(h.updateArm and h.operator.parent==carried.viewmodel.armRoot and h.mesh.visible==false)
 local original=dofile(scripts..'../Assets/Camera/arm-data.lua')
 assert(h.glove.parent==h.operator and h.glove.vertices>1500 and h.operator.vertices<750)
@@ -310,6 +313,74 @@ near(walking.viewmodel.bob.weight,0)
 vm.release(walking)
 print('PASS: restrained movement bob fades back to stillness at rest.')
 
+local slide=active()
+slide.pc.PlayerCameraManager=manager
+slide.pawn.velocity={X=1200,Y=0,Z=0}
+slide.pawn.SlideSoundLoopPlaying=true
+slide.rotation.Pitch=-78
+local traceDistance
+local system=object('trace')
+function system:SphereTraceSingle(pawn,from,to,radius,channel,complex,ignored,debug,hit)
+    assert(ignored[1]==pawn and ignored[2]==slide.viewmodel.actor)
+    hit.Distance=traceDistance
+    return traceDistance~=nil
+end
+ue.object=function(path)
+    if path:match('KismetSystemLibrary') then return system end
+    return object(path)
+end
+vm.play(slide,'equip',0)
+for i=0,90 do vm.tick(slide,i/60,false) end
+local body=slide.viewmodel
+assert(body.root.relativeLocation.X<25 and body.hands.wristError<.01 and not body.traceFailed)
+traceDistance=22
+vm.tick(slide,1.6,false)
+assert(body.visible and body.clearance>0 and body.clearance<2 and body.hands.wristError<.01)
+traceDistance=5
+for i=97,150 do
+    local old=body.clearance
+    vm.tick(slide,i/60,false)
+    assert(body.visible and body.clearance-old<.6 and body.clearance<=4.5)
+end
+assert(body.clearance>4)
+traceDistance=nil
+for i=151,270 do vm.tick(slide,i/60,false) end
+assert(body.visible and body.clearance==0)
+local originalCall=ue.call
+slide.pawn.Mesh=object('legs')
+ue.call=function(path,o,name,...)
+    if path:match(':GetSocketLocation$') then
+        local height=name:match('thigh') and 60 or name:match('calf') and 27 or 10
+        return {X=105,Y=211,Z=300-height}
+    end
+    return originalCall(path,o,name,...)
+end
+vm.tick(slide,4.6,false)
+assert(not body.traceFailed and body.visible and body.clearance>0,'raised knee missed')
+ue.call,ue.object=originalCall,object
+vm.release(slide)
+print('PASS: slide tuck, wrist alignment, continuous wall clearance, recovery and raised knee.')
+
+local idle=active()
+idle.pc.PlayerCameraManager=manager
+vm.play(idle,'equip',0)
+vm.tick(idle,.5,false)
+local hand=idle.viewmodel.hands
+local initial=hand.gripPoints.index_tip
+local sleeve=hand.operator.uploads
+local maxShift=0
+for i=1,390 do
+    vm.tick(idle,.5+i/60,false)
+    local tip=hand.gripPoints.index_tip
+    maxShift=math.max(maxShift,math.abs(tip.Y-initial.Y)+math.abs(tip.Z-initial.Z))
+    assert(hand.wristError<.01)
+end
+assert(maxShift>.05 and maxShift<1 and hand.glove.uploads>0)
+assert(hand.operator.uploads==sleeve,'finger motion rebuilt the sleeve')
+near(hand.gripPoints.index_tip.Z,initial.Z)
+vm.release(idle)
+print('PASS: occasional finger adjustment returns to grip without moving the sleeve.')
+
 local stock=active()
 local native=object('player')
 stock.pawn.Mesh=native
@@ -334,17 +405,32 @@ ue.call=function(path,o,...)
 end
 vm.play(stock,'equip',0);vm.tick(stock,.5,false)
 assert(native.mask and stock.viewmodel.bob.wallWeight==0,'custom movement treated as wall run')
+local park=stock.pawn.ParkourMovement
+park.SlideQueued=true
+park.SlideTimePercent=.2
+vm.tick(stock,.55,false)
+assert(stock.viewmodel.bob.slideWeight==0,'queued or stationary slide timer started a slide')
+park.SlideTimePercent=.24
+vm.tick(stock,.6,false)
+assert(stock.viewmodel.bob.slideWeight>0,'moving slide timer was ignored')
+park.SlideTimePercent=1
+stock.pawn.SlideSoundLoopPlaying=true
+for i=1,90 do vm.tick(stock,.6+i/60,false) end
+assert(stock.viewmodel.bob.slideWeight>.99 and stock.viewmodel.bob.hz==0)
+assert(stock.viewmodel.hands.wristError<.01,'slide displaced the grip')
 running=true
-for i=1,90 do vm.tick(stock,.5+i/60,false) end
+for i=1,90 do vm.tick(stock,2.1+i/60,false) end
+assert(stock.viewmodel.bob.slideWeight<.001,'wall did not take priority over slide')
 assert(stock.viewmodel.bob.wallLean>.95 and stock.viewmodel.hands.wristError<.01)
 stock.pawn.ParkourMovement.valid=false
-vm.tick(stock,4,false);assert(stock.viewmodel.bob.wallWeight<.001)
+stock.movement.MovementMode=3
+vm.tick(stock,5,false);assert(stock.viewmodel.bob.wallWeight<.001 and stock.viewmodel.bob.slideWeight<.001)
 vm.release(stock);assert(not native.mask)
 native.mask=true
 vm.play(stock,'equip',5);vm.release(stock)
 assert(native.mask,'restored a bone the game had hidden')
 ue.call=defaultCall
-print('PASS: wall-run signal, invalid parkour component, and native right-arm visibility ownership.')
+print('PASS: slide timer, queued input, wall priority, airborne exit, invalid component and grip.')
 
 local preview=active()
 preview.previewFov=40
@@ -352,6 +438,8 @@ preview.previewAspect=16/9
 vm.play(preview,'equip',0)
 vm.tick(preview,.46,false)
 local feed=assert(preview.viewmodel.finderFeed,'Finder requires neither raising nor Studio')
+assert(feed.shade and feed.shadeMaterial.OpacityFromTexture==1 and feed.shadeOpacity==1)
+assert(preview.viewmodel.casting and preview.viewmodel.casting.vertices>0)
 assert(feed.capture.samples==1 and not feed.capture.bCaptureEveryFrame and not feed.capture.bCaptureOnMovement)
 assert(feed.target.width==320 and feed.target.height==180)
 assert(feed.capture.CaptureSource==1,'glass must use scene-linear HDR before the player tone mapper')
@@ -415,6 +503,7 @@ for i=0,21 do
 end
 assert(last>3.7)
 assert(matte and body.root.hidden and body.armRoot.hidden and not glass.panel.hidden)
+near(glass.shadeOpacity,0)
 assert(glass.capture.hidden==false,'capture must stay live as the shell leaves the frame')
 checkGlassTint(glass)
 assert(body.finderAlpha>0 and body.finderAlpha<1)
@@ -478,6 +567,11 @@ function ue.call(path,receiver,...)
     return original(path,receiver,...)
 end
 factory(ue,ui,canvas,2,2,nil)
+ui.flash=object('flash')
+ui.playEffect('flash',0)
+near(ui.flash.alpha,.65)
+ui.tickEffects(.08);near(ui.flash.alpha,.65/4)
+ui.tickEffects(.16);near(ui.flash.alpha,0)
 ui.playEffect('raise',0)
 ui.tickEffects(.26);assert(canvas.alpha==nil or canvas.alpha==1,'no timed overlay fade during lift')
 ui.tickEffects(.36);assert(canvas.alpha==nil or canvas.alpha==1)

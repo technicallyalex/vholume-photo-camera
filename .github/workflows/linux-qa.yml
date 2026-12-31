@@ -41,15 +41,14 @@ jobs:
           done
           cc -O2 -shared -fPIC -DLUA_USE_LINUX "${sources[@]}" -lm -ldl -o .work/liblua5.4.so
           echo "VHOLUME_QA_LUA_LIBRARY=$PWD/.work/liblua5.4.so" >> "$GITHUB_ENV"
-      - name: Download the released Windows loader bundle
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Download the pinned UE4SS loader
         run: |
           mkdir -p .work/deps
-          gh release download v1.0.2 --repo "$GITHUB_REPOSITORY" --pattern VHOLUME-Photo-Camera-Installer.zip --dir .work/deps
+          curl -fsSL --retry 3 https://github.com/UE4SS-RE/RE-UE4SS/releases/download/experimental2/UE4SS_v4.0.0-83-gbe802251.zip -o .work/deps/UE4SS.zip
+          echo "3bf0f9d3aa128d59888456af60880f57af80cdced4db81698bcb31d5053c36b4  .work/deps/UE4SS.zip" | sha256sum -c -
       - name: Build Linux package
         run: |
-          python installer/linux/Build-Linux.py --loader-bundle .work/deps/VHOLUME-Photo-Camera-Installer.zip --output .work/dist
+          python installer/linux/Build-Linux.py --loader-bundle .work/deps/UE4SS.zip --output .work/dist
           python --version > .work/runtime.txt
           uname -a >> .work/runtime.txt
       - name: Check both platform payloads and native Linux behavior
@@ -61,7 +60,7 @@ jobs:
       - name: Rebuild and compare checksums
         run: |
           cp .work/dist/SHA256SUMS.txt .work/first-build.sha256
-          python installer/linux/Build-Linux.py --loader-bundle .work/deps/VHOLUME-Photo-Camera-Installer.zip --output .work/dist
+          python installer/linux/Build-Linux.py --loader-bundle .work/deps/UE4SS.zip --output .work/dist
           cmp .work/first-build.sha256 .work/dist/SHA256SUMS.txt
           cd .work/dist && sha256sum --check SHA256SUMS.txt
       - uses: actions/upload-artifact@v7.0.2

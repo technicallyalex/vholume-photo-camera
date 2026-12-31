@@ -118,7 +118,7 @@ return function(scriptPath)
             for name in result:gmatch('[^\r\n]+') do
                 if name~='OK' and not name:find('[/\\:%z]') then page.files[#page.files+1]=name end
             end
-            page.status=#page.files==0 and 'NO PHOTOS IN THIS FOLDER' or nil
+            page.status=#page.files==0 and 'NO PREVIEWABLE PHOTOS' or nil
             return
         elseif request.action=='Preview' then
             request.page.previews[request.file]=result:match('^OK\n([^\r\n]+)$') or false

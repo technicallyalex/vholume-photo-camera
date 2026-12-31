@@ -1,4 +1,4 @@
-"""Package the current camera runtime and native Linux host adapters."""
+"""Package VHOLUME Photo Camera and the native Proton helpers."""
 import argparse
 import hashlib
 import json
@@ -27,11 +27,11 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--loader-bundle',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--version',default='1.1.4')
+    parser.add_argument('--version',default='1.1.5')
     args=parser.parse_args();assert re.fullmatch(r'\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?',args.version)
     root=Path(__file__).resolve().parents[2];mod=root/'ue4ss/Mods/VHOLUMEPhotoCamera'
     files=sorted(p for p in mod.rglob('*') if p.is_file() and '__pycache__' not in p.parts)
-    assert len(files)==212,len(files)
+    assert len(files)==214,len(files)
     assert len(list((mod/'Assets/Sounds').glob('*.mp4')))==33
     assert len(list((mod/'Assets/Sounds/Variations').glob('*.mp4')))==36
     assert (mod/'Assets/Sounds/Credits.txt').is_file()
@@ -57,11 +57,13 @@ def main():
     assert native[:4]==b'\x7fELF' and native[18:20]==b'\x3e\x00','Expected Linux x86-64 native DNG converter'
     proof=json.loads((root/'tools/dng/NATIVE-BUILD.json').read_text())
     assert digest(native)==proof['sha256'],'Native helper differs from verified build'
-    for filename,key in [('LinearDng.cs','source_sha256'),('NativeDng.csproj','project_sha256')]:
+    for filename,key in [('Native/LinearDng.cs','source_sha256'),('NativeDng.csproj','project_sha256')]:
         assert digest((root/'tools/dng'/filename).read_bytes())==proof[key],'Rebuild Linux helper after source changes'
 
     assert not any(name.endswith(('.exe','.ps1','.pyc')) for name in entries)
     mod_count=len(entries)
+    import sys
+    sys.path.insert(0,str(root/'installer'))
     args.output.mkdir(parents=True,exist_ok=True)
     work=root/'.work/linux-package';work.mkdir(parents=True,exist_ok=True)
     payload_name='VHOLUME-Photo-Camera-Linux-Mod.zip';payload=work/payload_name;archive(payload,entries)
@@ -71,22 +73,21 @@ def main():
     body,n=re.subn(r"(?m)^VERSION = '[^']+'", "VERSION = '"+args.version+"'",body);assert n==1
     source.write_bytes(body.encode('utf-8'))
     loader_name='UE4SS_v4.0.0-83-gbe802251-PhotoCamera.zip'
-    import sys
-    sys.path.insert(0,str(root/'installer'))
     from loader_bundle import build_loader
     loader,_=build_loader(args.loader_bundle)
     assert digest(loader)=='4a4d69f6f9e3c1c2329aa631c7da0df01a26eea7039aba54e1acb7a3ab0c927e'
     guide=re.sub(r'(?m)^\*\*Version [^\s*]+', '**Version '+args.version,(root/'GUIDE.md').read_text(encoding='utf-8'))
-    bundle={'install-linux.py':body.encode(),'Install Photo Camera.sh':(root/'installer/linux/Install Photo Camera.sh').read_bytes(),
+    bundle={'install-linux.py':body.encode(),
         'README.md':(root/'LINUX.md').read_bytes(),'GUIDE.md':guide.encode(),
-        'RELEASE-NOTES.md':(root/'RELEASE-NOTES.md').read_bytes(),payload_name:payload.read_bytes(),loader_name:loader}
+        payload_name:payload.read_bytes(),loader_name:loader}
     for name in ('LinearDng.cs','NativeDng.csproj','Build-Linux.sh','NATIVE-BUILD.json','LICENSE.txt','README.md'):
-        bundle['source/DNG/'+name]=(root/'tools/dng'/name).read_bytes()
+        source_name = 'Native/LinearDng.cs' if name == 'LinearDng.cs' else name
+        bundle['source/DNG/'+name]=(root/'tools/dng'/source_name).read_bytes()
     bundle['SHA256SUMS.txt']=''.join(digest(data)+'  '+name+'\n' for name,data in sorted(bundle.items())).encode()
-    output=args.output/('VHOLUME-Photo-Camera-v'+args.version+'-Linux-Proton.zip');archive(output,bundle)
+    output=args.output/('VHOLUME-v'+args.version+'-Linux-Proton.zip');archive(output,bundle)
     with zipfile.ZipFile(output) as z:z.extractall(work)
     (args.output/'SHA256SUMS.txt').write_bytes((digest(output.read_bytes())+'  '+output.name+'\n').encode())
-    print('Built and verified Linux/Proton '+args.version+': '+str(mod_count)+' mod files; '+str(output.stat().st_size)+' bytes.')
+    print('Built and verified Linux/Proton '+args.version+': '+str(len(entries))+' mod files; '+str(output.stat().st_size)+' bytes.')
 
 
 if __name__=='__main__':main()

@@ -1,11 +1,46 @@
 """Translate Proton RAW jobs and run the bundled native Linux DNG converter."""
 import base64
+import importlib.util
 import os
 import re
 import subprocess
 import sys
 import threading
 from pathlib import Path
+
+
+def convert_with_preview(helper, data):
+    # The pinned converter owns the HDR job. Publish its result only after the
+    # thumbnail is ready, even if the game closes while this process is running.
+    fields = dict(line.split('=', 1) for line in decode(data).splitlines() if '=' in line)
+    result = Path(decode(fields['result']))
+    temporary = result.with_name(result.name + '.native-' + str(os.getpid()))
+    fields['result'] = encode(temporary)
+    payload = encode(''.join(k + '=' + v + '\n' for k, v in fields.items()))
+    try:
+        status = subprocess.run([str(helper), '--job-data', payload]).returncode
+        if status == 4:
+            return status
+        if not temporary.exists():
+            return 1
+        message = temporary.read_text(encoding='utf-8')
+        if status == 0 and message.startswith('OK\n'):
+            destination = Path(decode(fields['destination']))
+            try:
+                spec = importlib.util.spec_from_file_location('dng_preview', Path(__file__).with_name('dng_preview.py'))
+                preview = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(preview)
+                preview.embed_preview(destination)
+                if Path(decode(fields['control']) + '.cancel').exists():
+                    destination.unlink(missing_ok=True)
+                    message, status = 'CANCELLED', 3
+            except Exception as error:
+                destination.unlink(missing_ok=True)
+                message, status = 'ERROR\nDNG preview: ' + str(error), 1
+        reply(result, message)
+        return status
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def decode(value):
@@ -96,7 +131,8 @@ class NativeDngService:
             if path in self.children or result.exists():
                 return
             # Native AOT: no Wine, Windows .NET, system SDK, or Python image libraries.
-            child = subprocess.Popen([str(self.helper), '--job-data', data], env=self.env,
+            child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--convert',
+                                      str(self.helper), data], env=self.env,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.PIPE, start_new_session=True)
             self.children[path] = (child, result)
@@ -132,3 +168,9 @@ class NativeDngService:
     def close(self):
         # The active native conversion survives game exit, like the Windows worker.
         self.stop.set()
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 4 or sys.argv[1] != '--convert':
+        sys.exit(2)
+    sys.exit(convert_with_preview(sys.argv[2], sys.argv[3]))

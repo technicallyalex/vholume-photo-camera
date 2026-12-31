@@ -1,8 +1,8 @@
 # VHOLUME Photo Camera Guide
 
-**Version 1.1.4** / Windows · Experimental Linux/Proton build
+**Version 1.1.5** · Windows and experimental Linux/Proton
 
-This version prepares camera assets during level startup. Press **5** to equip the camera and **6** to open Camera Settings. A short pause is possible during first use. When saving DNG photos, wait for the queue to finish before quitting. On Windows, keep PhotoFolder.dll and Photo-Folder.ps1 together in the camera Scripts folder for folder actions and playback.
+Press **5** to equip the camera, **Right-click** to raise the viewfinder and **Left-click** to take a photo. Press **6** for Camera Settings. Use **Middle Mouse** for autofocus. Open **Photos > Playback** to review your newest shot.
 
 ## Install and switch back
 
@@ -10,44 +10,41 @@ Photo Camera uses **experimental UE4SS 4.0.0-83-gbe802251** with the loader cras
 
 ### Windows installer
 
-Extract the Windows Installer ZIP and run **Install Photo Camera.cmd**. The installer detects Steam and saves the previous camera in **ue4ss/PhotoCamera-backup-…**. It upgrades the stock v1.1.2 loader when the previous camera and original loader settings are present and no other mod directories are installed. It backs up the old pair and settings under **ue4ss/PhotoCamera-loader-backup-…**. Reinstalling with the bundled pair keeps existing loader settings.
+Run **VHOLUME-Installer.exe**, confirm the Steam folder and select **Install Photo Camera**. The installer keeps your camera settings and key bindings. It backs up a previous installation under **ue4ss/VHOLUME-backup-…**.
 
-### Manual upgrade
+### Linux with Proton
 
-1. For a shared or customized loader, check that every mod supports this experimental version before proceeding. Keep a separate copy of your entire loader, including its settings and mods. Do not mix versions of the proxy and core DLLs.
-2. Move the old **ue4ss/Mods/VHOLUMEPhotoCamera** folder out of **Mods**. For an older loader, back up **dwmapi.dll**, **ue4ss/UE4SS.dll** and **ue4ss/UE4SS-settings.ini** outside the game. Preserve other mods and your key bindings.
-3. On Windows, copy the contents of **Loader** from the Manual ZIP into **Win64**, merging the **ue4ss** folder. Copy **ue4ss/Mods/VHOLUMEPhotoCamera** from the same ZIP into **Win64/ue4ss/Mods**. Compare customized settings with the new defaults before reapplying them.
-4. For Steam Proton, follow **LINUX.md** instead. If the installer stops for a customized loader, the matching four loader files are in the included UE4SS archive. After backup, extract that archive into **Win64**, then rerun the Linux installer to install the Proton-specific camera.
+Follow the [Proton guide](LINUX.md). Run the installer and copy its printed launch option into Steam.
 
 ### Restore a previous version
 
-Close VHOLUME. Move the new camera folder outside **Mods**. Restore the dated camera backup as **ue4ss/Mods/VHOLUMEPhotoCamera**. When rolling back a loader upgrade, restore **dwmapi.dll** to **Win64**, then **UE4SS.dll** and **UE4SS-settings.ini** to **Win64/ue4ss** from the matching loader backup. Restore the previous Steam launch option if you used Proton. Leave other mods and the game’s **Saved** folder intact.
+Close VHOLUME. Find the dated **VHOLUME-backup-…** folder under **VHOLUME/Binaries/Win64/ue4ss**.
 
-## Optical finder
+Move the current **VHOLUMEPhotoCamera** folder out of **ue4ss/Mods**. Restore the folder of the same name from the backup. If the backup includes a **Loader** folder, restore its **dwmapi.dll** to **Win64** and its **UE4SS.dll** and **UE4SS-settings.ini** to **Win64/ue4ss** together. On Proton, restore your previous Steam launch option.
+
+## Live viewfinder
 
 Press **P** or **RB + Y** to rotate a rectangular frame. The camera turns grip-down for portrait shots and the rear display switches to a single column. In the viewfinder, the eyepiece pulls back briefly as the camera turns. Camera Settings stays level for reading. Close it to see the selected orientation. Square frames have no rotation control.
 
-Press **5** to carry the camera or put it away. **Right-click / LT** raises it through the eyepiece in 0.36 seconds or lowers it in 0.30 seconds. The shutter becomes available once the finder settles. **6 / Camera Settings** brings the rear LCD closer for mouse, keyboard or controller navigation. Press **6** again to return to the previous view, or use **Right-click / LT** to go straight to the finder.
+Press **5** to carry the camera or put it away. **Right-click / LT** raises it through the eyepiece in 0.36 seconds or lowers it in 0.30 seconds. The shutter becomes available once the finder settles. **6** opens Camera Settings and brings the rear screen closer for mouse, keyboard or controller navigation. Press **6** again to return to the previous view, or use **Right-click / LT** to go straight to the finder.
 
-The raised finder reserves space on both sides for camera readouts, including at 16:9. At 1920 x 1080, the 3:2 frame is 1380 x 920 pixels and the 16:9 frame is 1440 x 810 pixels. A thin exposure scale is centered above the image with an amber pointer. The recessed LCD shows mode, shutter, aperture, ISO, and lens, with segmented numerals and shaded glass. Focus lamps sit at the bottom-left beside the LCD. Film and aspect information stay in the left sidebar; focus distance, subject distance, focus controls, and the lens blur multiplier stay in the matching right sidebar. Small muted labels sit above larger values, with controls grouped separately.
+The eyepiece shows a live preview of the scene. Raising the camera expands that preview into the full viewfinder. The exposure scale sits above the image. The bottom display shows the exposure mode, shutter speed, aperture, ISO and lens. Look left for film and framing, and right for focus distance and lens blur.
 
-Shortcuts appear directly in the labels for their settings and switch with the active input device. Keyboard labels reflect customized bindings. Hold a wheel modifier or controller shoulder button to highlight the settings it adjusts. The Frame card in Camera Settings offers the new Optical reticle alongside Square, Circle, and None.
+Shortcuts appear directly in the labels for their settings and switch with the active input device. Keyboard labels reflect customized bindings. Hold a wheel modifier or controller shoulder button to highlight the settings it adjusts. Under **Frame > Reticle**, choose **Optical**, **Square**, **Circle** or **None**. These are styles for the center markings.
 
 Toggle the rule-of-thirds guide using **Frame > Thirds Grid** in Camera Settings. In Camera Settings, **LB / RB** move controller focus between buttons and **A** activates the focused button.
 
 Under **Lens > DOF Multiplier**, select **1x**, **2x**, **4x**, or **8x** to exaggerate out-of-focus lens blur. **1x** preserves the baseline. Higher multipliers widen the rendering aperture and allow larger blur kernels while keeping the displayed aperture, exposure, and focus distance unchanged. DOF must be enabled for the multiplier to take effect. The choice saves with the camera settings and works in every exposure mode.
 
-The Frame card offers **21:9 Ultrawide** and **65:24 Panoramic** alongside the existing formats, with matching rotating frame models. Both can rotate into portrait orientation. Captures preserve the selected ratio; wider ratios have shorter frames so the sidebars remain beside the image. The HUD is excluded from saved photos.
+The **Frame** tab includes **21:9 Ultrawide** and **65:24 Panoramic**. Both can rotate into portrait orientation. Captures preserve the selected ratio; wider ratios have shorter frames so the sidebars remain beside the image. The HUD is excluded from saved photos.
 
 ## Screenshot folder
 
-In Camera Settings, select **Photos > Choose Folder** to open the platform folder chooser. The chosen folder is checked for write access and saved for future sessions. **Open Folder** opens the current destination in the desktop file manager and confirms that the folder opened. **Reset Folder** restores the game's screenshot directory. Selecting the Photos card with Enter or controller A opens Output Settings; folder actions have their own buttons. Instant photos and motion exposures both use this destination. Canceling the chooser keeps the previous folder.
-
-The Exposure card has a rotating low-poly +/- model. The exposure settings show a short hint for the hovered or focused control, with the selected mode as the default.
+In Camera Settings, select **Photos > Choose Folder** to open the platform folder chooser. The chosen folder is checked for write access and saved for future sessions. **Open Folder** opens the current destination in the desktop file manager and confirms that the folder opened. **Restore Default Folder** restores the game's screenshot directory. Selecting the Photos card with Enter or controller A opens Output Format; folder actions have their own buttons. Instant photos and motion exposures both use this destination. Canceling the chooser keeps the previous folder.
 
 ## Full-resolution photos and HDR output
 
-Open **Camera Settings > Photos > Output Settings**. Choose **PNG**, **EXR**, **DNG**, or any combination of these formats. PNG includes the selected film simulation and ISO grain. EXR is a 16-bit floating-point linear HDR image before the tone curve, with film grading and artificial grain removed. Focus, aperture, DOF multiplier, exposure, and intentional camera motion remain rendered into the image; those effects cannot be undone as if this were sensor RAW data. A small JSON sidecar records the capture settings.
+Open **Camera Settings > Photos > Output Format**. Use **Prev** and **Next** or press **Left** and **Right** to cycle through the available combinations of **PNG**, **EXR** and **DNG**. PNG includes the selected film simulation and ISO grain. EXR is a 16-bit floating-point linear HDR image before the tone curve, with film grading and artificial grain removed. Focus, aperture, DOF multiplier, exposure, and intentional camera motion remain rendered into the image; those effects cannot be undone as if this were sensor RAW data. A small JSON sidecar records the capture settings.
 
 Use an editor that supports OpenEXR. Interpret the EXR as linear sRGB / Rec.709 primaries with a D65 white point; apply a display transform or tone mapping for viewing. An unprocessed EXR can look different from the PNG. Exposure and highlight adjustments can use values above display white. HDR outputs come directly from the scene render; they are not reconstructed from PNG. [Unreal HDR capture and export](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/ImageWriteBlueprintLibrary?application_version=5.4)
 
@@ -65,7 +62,7 @@ One converter runs at a time, using up to four compression workers. Waiting phot
 
 Lowering the finder, opening Camera Settings, stowing, and pausing leave queued saves running. An unfinished long exposure can still be canceled. If a conversion fails, the affected unfinished outputs are cleaned up and the following photos continue. A small journal in the game's Saved directory lets completed frames resume after the game closes. Keep the mod and its selected photo folders in place until recovery finishes. Conversions need free disk space for the temporary HDR sources and final outputs.
 
-**Game resolution** is the only capture size on Windows and Linux/Proton. Photos fit within the current game viewport, with its dimensions rotated for portrait orientation. The selected aspect ratio is preserved with small integer rounding, and the exact output dimensions appear in Output Settings. A matching aspect ratio uses the game's complete pixel dimensions. Photos are rendered directly with the selected framing; they are not cropped from a HUD screenshot or enlarged from a smaller image.
+**Game resolution** is the only capture size on Windows and Linux/Proton. Photos fit within the current game viewport, with its dimensions rotated for portrait orientation. The selected aspect ratio is preserved with small integer rounding, and the exact output dimensions appear in Output Format. A matching aspect ratio uses the game's complete pixel dimensions. Photos are rendered directly with the selected framing; they are not cropped from a HUD screenshot or enlarged from a smaller image.
 
 The camera never changes the game window, resolution, fullscreen mode or saved video preferences. Old resolution presets and capture-method preferences are ignored; your PNG, EXR and DNG selection is retained. Change resolution in the game's own video settings when you want a different native capture size.
 
@@ -75,13 +72,13 @@ Windows and Linux/Proton use this same capture path and retain all seven output 
 
 Press **H** or use **Exposure → Flash** to toggle the hotshoe flash. Look for **FLASH** in the finder. Close subjects get the strongest light. The flash fires with the shutter, including during slow exposures.
 
-Select **Photos → Playback** to review the current folder. Use **Left** for newer photos and **Right** for older ones. The newest shot opens first. Playback shows PNG, JPEG and EXR files, preferring PNG for matching pairs. DNG-only shots require an external viewer. Previews load in the background.
+Select **Photos → Playback** to review the current folder. Use **Left** for newer photos and **Right** for older ones. The newest shot opens first. Playback shows PNG, JPEG, EXR and DNG. For matching shots it prefers PNG, then DNG, then EXR. DNG shots display their embedded preview. Older Photo Camera DNGs use their original thumbnail. Previews load in the background.
 
 See **About** for the installed version, contributors and licenses.
 
 ## Exposure
 
-Press **5** for camera mode or **6** for Camera Settings. **6** can open Camera Settings even when the camera is stowed. Controller **View** retains its existing Camera Settings entry. Select **Exposure > Edit Exposure** to change exposure settings.
+Press **5** for camera mode or **6** for Camera Settings. **6** can open Camera Settings even when the camera is stowed. Controller **View** retains its existing Camera Settings entry. Select **Exposure > Exposure Settings** to change exposure settings.
 
 | Mode | You set | The camera sets |
 | --- | --- | --- |
@@ -142,11 +139,11 @@ The layout uses Xbox-style labels. The left stick moves and the right stick aims
 
 The game's normal pause control still opens its menu. Photos use the selected Camera Settings output folder; the Windows default is **%LOCALAPPDATA%\VHOLUME\Saved\Screenshots\Windows**.
 
-## Compatibility and testing
+## Compatibility
 
-Photo Camera targets the Steam edition with UE4SS **4.0.0-83-gbe802251 (experimental)**. Close the game before updating. For a first check, press **5**, open **6**, select a lens, then right-click to raise the finder and left-click to shoot. Lower the finder to return to the camera. Check that your photo appears in the configured folder.
+Use Steam build **27627128** with experimental **UE4SS 4.0.0-83-gbe802251**. Close VHOLUME before installing or updating. For a shared loader, keep the existing settings and mod list. If the installer stops at a compatibility check, check compatibility before changing the loader.
 
-Physical controllers, Steam Input, sound and live Proton compatibility still need confirmation. A previously reported crash on level changes remains under investigation. Back up saves before testing.
+A brief pause can occur during startup or first equip. A reported crash on level changes after extended play remains under investigation. Physical controllers, Steam Input and in-game Proton support remain unverified.
 
 ## Credits
 

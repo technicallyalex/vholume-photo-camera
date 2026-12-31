@@ -249,7 +249,7 @@ return function(ue, pc, rect, assets, binds, cards, keyPage, raised, exposurePag
     end
     if playback then
         local header=label(32,14,w-64,38,26,"PLAYBACK",ink)
-        local status=label(32,210,w-64,50,25,"",quiet,true)
+        local status=label(32,185,w-64,100,25,"",quiet,true)
         local image,slot=add("Image",0,0,1,1)
         image:SetColorAndOpacity(color(1.8,1.8,1.8))
         button(32,h-72,204,46,"NEWER","browse",nil,-1,23)

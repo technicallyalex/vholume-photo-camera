@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import subprocess
@@ -36,7 +37,7 @@ def module(name, file):
     return value
 
 
-installer = module('linux_installer', ROOT / 'installer/linux/install-linux.py')
+installer = module('linux_installer', PACKAGE / 'install-linux.py')
 bridge = module('linux_bridge', OVERLAY / 'Proton/bridge.py')
 
 
@@ -58,6 +59,11 @@ class Fixtures(unittest.TestCase):
         path = self.root / name / 'VHOLUME/Binaries/Win64'
         path.mkdir(parents=True)
         (path / 'VHOLUME-Win64-Shipping.exe').write_bytes(b'not an executable; test fixture')
+        paks = path.parents[1] / 'Content/Paks'
+        paks.mkdir(parents=True)
+        footer = bytearray(221)
+        footer[41:61] = bytes.fromhex(installer.GAME_INDEX)
+        (paks / 'VHOLUME-Windows.pak').write_bytes(footer)
         return path
 
     def service(self):
@@ -136,7 +142,8 @@ class InstallerTests(Fixtures):
         loader_before = (bin_path / 'ue4ss/UE4SS-settings.ini').read_bytes()
         with contextlib.redirect_stdout(io.StringIO()):
             backup = installer.install(PACKAGE, bin_path, self.prefix, running_check=lambda: False)
-        self.assertEqual(hashes(backup), original)
+        self.assertEqual(hashes(backup / installer.MOD_NAME), original)
+
         self.assertEqual(settings.read_text(), 'custom user settings')
         self.assertEqual((bin_path / 'ue4ss/UE4SS-settings.ini').read_bytes(), loader_before)
         self.assertNotIn('user-owned.txt', hashes(target))
@@ -145,12 +152,77 @@ class InstallerTests(Fixtures):
         self.assertTrue(option.startswith('python3 '))
         self.assertTrue(option.endswith(' %command%\n'))
 
+    def test_camera_only_payload_and_arm(self):
+        bin_path = self.game()
+        with contextlib.redirect_stdout(io.StringIO()):
+            installer.install(PACKAGE, bin_path, self.prefix)
+        self.assertFalse((bin_path / 'ue4ss/Mods' / installer.VIEWMODEL).exists())
+        self.assertFalse((bin_path.parents[1] / 'Content/Paks' / installer.PATCH).exists())
+        with zipfile.ZipFile(PACKAGE / installer.MOD_ARCHIVE) as archive:
+            self.assertTrue(all(n.startswith('ue4ss/Mods/VHOLUMEPhotoCamera/') for n in archive.namelist()))
+            for name in ('Scripts/operator_arm.lua', 'Assets/Camera/arm-data.lua', 'Assets/Camera/arm-albedo.png'):
+                self.assertEqual((bin_path / 'ue4ss/Mods/VHOLUMEPhotoCamera' / name).read_bytes(),
+                                 archive.read('ue4ss/Mods/VHOLUMEPhotoCamera/' + name))
+        self.assertEqual((bin_path / 'ue4ss' / installer.LAUNCH_FILE).read_text().strip(), installer.launch_option(bin_path))
+
+    def test_preserve_independent_mod(self):
+        bin_path = self.game()
+        selector = bin_path / 'ue4ss/Mods/VHOLUMEViewmodel/Scripts/main.lua'
+        selector.parent.mkdir(parents=True)
+        selector.write_text('custom')
+        patch_file = bin_path.parents[1] / 'Content/Paks' / installer.PATCH
+        patch_file.write_bytes(b'custom patch')
+        with contextlib.redirect_stdout(io.StringIO()):
+            installer.install(PACKAGE, bin_path, self.prefix)
+        self.assertEqual(selector.read_text(), 'custom')
+        self.assertEqual(patch_file.read_bytes(), b'custom patch')
+
+    def test_upgrade_keeps_custom_prefix_in_steam_library(self):
+        bin_path = self.game('steamapps/common/VHOLUME')
+        with contextlib.redirect_stdout(io.StringIO()):
+            installer.install(PACKAGE, bin_path, self.prefix)
+            installer.install(PACKAGE, bin_path)
+        config = bin_path / 'ue4ss/Mods/VHOLUMEPhotoCamera/Proton/install.json'
+        self.assertEqual(json.loads(config.read_text())['prefix'], str(self.prefix))
+
+    def test_rollback_after_camera_is_replaced(self):
+        for name in (installer.MOD_NAME, installer.LAUNCH_FILE):
+            with self.subTest(failed=name), contextlib.redirect_stdout(io.StringIO()):
+                bin_path = self.game(name)
+                installer.install(PACKAGE, bin_path, self.prefix)
+                (bin_path / 'ue4ss/Mods/VHOLUMEPhotoCamera/prefs.txt').write_text('saved')
+                before = hashes(bin_path.parents[1])
+                rename = Path.rename
+                def fail_stage(path, dest):
+                    if path.name == name and path.parent.name.startswith('.PhotoCamera-install-'):
+                        raise OSError('simulated failure')
+                    return rename(path, dest)
+                with patch.object(Path, 'rename', fail_stage), self.assertRaisesRegex(OSError, 'simulated'):
+                    installer.install(PACKAGE, bin_path, self.prefix)
+                self.assertEqual(hashes(bin_path.parents[1]), before)
+
+    def test_wrong_build_and_disabled_mod_are_rejected(self):
+        bin_path = self.game()
+        stock = bin_path.parents[1] / 'Content/Paks/VHOLUME-Windows.pak'
+        data = stock.read_bytes()
+        stock.write_bytes(bytes(221))
+        with self.assertRaisesRegex(ValueError, '27627128'):
+            installer.install(PACKAGE, bin_path)
+        stock.write_bytes(data)
+        mods = bin_path / 'ue4ss/Mods'
+        mods.mkdir(parents=True)
+        (mods / 'mods.txt').write_text('VHOLUMEPhotoCamera : 0\n')
+        before = hashes(bin_path.parents[1])
+        with self.assertRaisesRegex(ValueError, 'disabled'):
+            installer.install(PACKAGE, bin_path)
+        self.assertEqual(hashes(bin_path.parents[1]), before)
+
     def test_dry_run_writes_nothing(self):
         bin_path = self.game()
-        before = hashes(bin_path)
+        before = hashes(bin_path.parents[1])
         with contextlib.redirect_stdout(io.StringIO()):
             installer.install(PACKAGE, bin_path, self.prefix, True, lambda: False)
-        self.assertEqual(before, hashes(bin_path))
+        self.assertEqual(before, hashes(bin_path.parents[1]))
 
     def test_reject_running_game(self):
         bin_path = self.game()
@@ -348,6 +420,27 @@ class BridgeTests(Fixtures):
             self.assertEqual(tool.call_args.args[0][0], 'xdg-open')
             self.assertIn('Photo%20Folder', tool.call_args.args[0][1])
 
+    def test_dng_only_playback_without_pillow(self):
+        import struct
+        service = self.service()
+        folder = self.prefix / 'drive_c/Photos'
+        folder.mkdir()
+        dng = folder / 'shot.dng'
+        tags = [(254, 1), (256, 8), (257, 8), (259, 1), (262, 2), (273, 120), (279, 192)]
+        header = b'II*\0' + struct.pack('<IH', 8, len(tags))
+        header += b''.join(struct.pack('<HHII', tag, 4, 1, value) for tag, value in tags)
+        dng.write_bytes(header.ljust(120, b'\0') + b'\xff\0\0' * 64)
+        (folder / 'shot.exr').touch()
+        self.assertEqual(service.handle('List', 'C:/Photos/'), 'OK\nshot.dng')
+        with patch.dict(sys.modules, {'PIL': None}):
+            preview = service.handle('Preview', 'C:/Photos/shot.dng')
+            data = bridge.unix_path(preview[3:], self.prefix).read_bytes()
+            self.assertTrue(data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9'))
+            (folder / 'bad.dng').write_bytes(b'invalid')
+            self.assertEqual(service.handle('Preview', 'C:/Photos/bad.dng'), 'ERROR')
+        (folder / 'shot.png').write_bytes(b'png')
+        self.assertNotIn('shot.dng', service.handle('List', 'C:/Photos/'))
+
     def test_playback_previews(self):
         service = self.service()
         folder = self.prefix / 'drive_c/Photos'
@@ -355,7 +448,9 @@ class BridgeTests(Fixtures):
         for name in ('first.png', 'first.exr', 'second.jpg', 'third.part.png', 'raw.dng'):
             (folder / name).write_bytes(b'fixture')
         os.utime(folder / 'first.png', (100, 100))
-        self.assertEqual(service.handle('List', 'C:/Photos/'), 'OK\nsecond.jpg\nfirst.png')
+        os.utime(folder / 'second.jpg', (200, 200))
+        os.utime(folder / 'raw.dng', (300, 300))
+        self.assertEqual(service.handle('List', 'C:/Photos/'), 'OK\nraw.dng\nsecond.jpg\nfirst.png')
         original = 'C:/Photos/first.png'
         with patch.dict(sys.modules, {'PIL': None}):
             self.assertEqual(service.handle('Preview', original), 'OK\n' + original)

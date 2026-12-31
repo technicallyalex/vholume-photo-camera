@@ -45,6 +45,13 @@ photos.poll()
 assert(gallery.index==1 and gallery.files and #gallery.files==2 and gallery.files[1]=='Newest.png')
 assert(gallery.preview()==gallery.folder..'Newest.png')
 gallery.close()
+local empty=photos.playback()
+queued()
+queued=nil
+write(fixture..'/VHOLUMEPhotoCamera.output-folder.list-'..clock..'-'..#launched,'OK\r\n')
+photos.poll()
+assert(empty.status=='NO PREVIEWABLE PHOTOS')
+empty.close()
 io.open=function(path,mode)
     if path:find("PhotoFolder.request",1,true) then return open(path,mode) end
 end

@@ -172,7 +172,7 @@ return function(scriptPath)
                     if key and #key==64 then page.keys[#page.files]=key end
                 end
             end
-            page.status=#page.files==0 and "NO PHOTOS IN THIS FOLDER" or nil
+            page.status=#page.files==0 and "NO PREVIEWABLE PHOTOS" or nil
             return
         end
         if not result then

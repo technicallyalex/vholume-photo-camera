@@ -5,7 +5,7 @@ return function(ue, system, pose, refresh, binds, exposure)
     local noColor = { R = 0, G = 0, B = 0, A = 0 }
 
     -- The installed UE 5.4 build's cinematic DOF profile. Affect only DOF
-    -- while the optical finder is raised and blur is enabled.
+    -- while the viewfinder is raised and blur is enabled.
     local quality = {
         {"r.DepthOfFieldQuality", 4},
         {"r.DOF.Gather.ResolutionDivisor", 1},

@@ -31,6 +31,36 @@ end
 local directory=assert(debug.getinfo(1,'S').source:match('^@(.+[\\/])'))
 local assets=directory..'../Assets/Camera/'
 local data=dofile(assets..'arm-data.lua')
+-- Pack the cloth islands separately. Keep the long sleeve on the left,
+-- palm on the right, and give each digit a tall strip for its own weave.
+local function packUV()
+    -- Reserve a separate cloth patch for each end cap. The authored cap UVs
+    -- were flattened into a thin strip, which stretched the cuff at its lip.
+    for _,vertex in ipairs(data.vertices) do
+        local uv=vertex[3]
+        local u,v=uv[1],1-uv[2]
+        if v<.48 then
+            uv[1]=.47*u
+            uv[2]=1-(.02+v*1.46)
+            if math.abs(v-.46)<.0021 and (math.abs(v-.46)>.00001 or u==.04 or u==.96) then
+                uv[1]=.72+.27*u
+                uv[2]=1-(.615+(v-.46)*25)
+            elseif math.abs(v-.03)<.0021 and (math.abs(v-.03)>.00001 or u==.04 or u==.96) then
+                uv[1]=.49+.21*u
+                uv[2]=1-(.615+(v-.03)*31)
+            end
+        elseif v<.7 then
+            uv[1]=.49+.51*u
+            uv[2]=1-(.03+(v-.48)*2.4)
+        else
+            local finger=math.min(4,math.floor((v-.7)/.055))
+            uv[1]=.2*(finger+u)
+            uv[2]=1-(.72+(v-.7-finger*.055)*4.9)
+        end
+    end
+end
+packUV()
+
 -- One camera is active at a time. Retain only Lua vertex buffers and
 -- bone weights, keyed to the same neutral skeleton used by the grip fit.
 -- Never keep a component, pose or world reference in this cache.
@@ -203,4 +233,4 @@ return function(ue,active,h,root,configure,prepareOnly)
         last=pose
     end
     return arm,#data.vertices,#data.triangles/3
-end
+end, upload, data

@@ -4,7 +4,8 @@ return function(ue, cameraPose, log, preparedFiles)
     local files=preparedFiles or {}
     local directory=assert(debug.getinfo(1,"S").source:match("^@(.+[\\/])"))
     local hands=(files.hands or dofile(directory.."hands.lua"))(ue)
-    local operator
+    local operator, uploadMesh
+    local shell,flashShell = dofile(directory.."camera_shell.lua")
     local carry=files.carry or dofile(directory..'carry_motion.lua')
     local screen=(files.screen or dofile(directory.."studio_screen.lua"))(ue,cameraPose,log)
     local model = {}
@@ -14,59 +15,50 @@ return function(ue, cameraPose, log, preparedFiles)
     local zero = { X=0, Y=0, Z=0 }
     local identity = { Rotation={X=0,Y=0,Z=0,W=1}, Translation=zero, Scale3D={X=1,Y=1,Z=1} }
     local colors = {
-        metal={R=.28,G=.34,B=.29,A=1}, leather={R=.28,G=.31,B=.26,A=1},
+        metal={R=.49,G=.51,B=.47,A=1}, leather={R=.33,G=.34,B=.31,A=1},
         trim={R=.40,G=.30,B=.16,A=1}, rubber={R=.7,G=.76,B=.69,A=1},glass={R=.015,G=.07,B=.065,A=1},
-        edge={R=.16,G=.195,B=.17,A=1},
+        edge={R=.105,G=.12,B=.115,A=1},
     }
-    -- Shoe, locking collar, stem, reflector and rear ready lamp.
-    local flashParts={
-        {"Cube","metal",0,0,5.75,2.1,2.2,.26},
+    -- Short locking foot and central support for the flash housing.
+    model.flashParts={
+        {"Cube","metal",0,0,5.89,2.1,2.2,.26},
         {"Cylinder","rubber",0,0,6.04,1.9,1.9,.32},
-        {"Cube","edge",0,0,6.8,1.5,1.6,1.2},
-        {"Cube","rubber",.35,0,8.55,2.7,4.8,2.3},
-        {"Cube","metal",1.78,0,8.55,.16,4.45,2.06},
-        {"Cube","diffuser",1.89,0,8.55,.08,4.1,1.72},
-        {"Cube","trim",-1.04,-1.5,8.55,.09,.54,.28},
+        {"Cube","edge",0,0,6.22,1.52,1.6,.40},
     }
+    colors.scaleRed={R=.92,G=.18,B=.065,A=1}
+    colors.lamp={R=1,G=.025,B=.008,A=1}
+    colors.mint={R=.32,G=.74,B=.49,A=1}
     colors.diffuser={R=.86,G=.87,B=.79,A=1}
     -- Centimeters: X points along the lens, Y across the body, Z up.
     -- Reuse cooked engine primitives; no game assets or existing rigs are patched.
     model.parts = {
-        {"Cube", "metal",   0,0,0,        4.8,14,8},
-        {"Cube", "leather", 2.45,0,-.25, .18,13.2,6.4},
-        {"Cube", "leather", -2.45,0,-.3, .18,12.4,6.3},
-        {"Cube", "metal",   -2.58,0,-.3, .12,10.8,6.1},
-        {"Cube", "rubber", -2.67,0,-.3, .12,10.3,5.85},
-        -- Keep the rear grip face in front of the shell, not coplanar with it.
-        {"Cube", "leather",   0,6.5,-.45,5.2,1.5,6.5},
-        {"Cube", "metal",    0,0,4.55,   4.2,5.4,1.2},
-        {"Cube", "metal",    0,0,5.35,   3.5,4.1,.55},
-        {"Cube", "rubber", -2.6,0,4.5, 1.2,3.2,2.3},
-        {"Cube", "glass",   -3.25,0,4.5,.15,2.25,1.4},
         {"Cylinder", "metal",   3,0,-.3,   6.1,6.1,1.2,90},
         {"Cylinder", "rubber", 5,0,-.3,   5.6,5.6,3.2,90},
+        {"Cylinder", "edge", 5.19,0,-.3,5.72,5.72,.13,90},
+        {"Cylinder", "metal", 5.32,0,-.3,5.76,5.76,.085,90},
+        {"Cylinder", "edge", 6.46,0,-.3,5.73,5.73,.16,90},
         {"Cylinder", "trim",    6.7,0,-.3, 5.9,5.9,.25,90},
         {"Cylinder", "rubber", 7,0,-.3,   5.4,5.4,.4,90},
         {"Cylinder", "glass",   7.23,0,-.3,4.7,4.7,.08,90},
         {"Cylinder", "metal", .1,-4.8,4.5, 2.5,2.5,.9},
+        {"Cylinder", "edge", .1,-4.8,4.96,2.58,2.58,.095},
+        {"Cylinder", "metal", .1,-4.8,5.03,2.28,2.28,.09},
+        {"Cylinder", "edge", .1,4.7,4.955,2.57,2.57,.07},
         {"Cylinder", "rubber", .1,4.7,4.5,2.5,2.5,.9},
         {"Cylinder", "trim", .1,4.7,5.1,   1,1,.35},
         -- The shutter is a coaxial button and collar; no floating advance bar.
         {"Cylinder", "trim", .1,4.7,5.0,   1.25,1.25,.14},
-        {"Cylinder", "trim", -2.73,5.95,2.1,.8,.8,.18,90},
-        {"Cylinder", "metal",-2.73,5.95,.7,.6,.6,.18,90},
-        {"Cylinder", "metal",-2.73,5.95,-.5,.6,.6,.18,90},
+        {"Cylinder", "trim", -2.76,5.95,2.1,.8,.8,.18,90},
+        {"Cylinder", "metal",-2.76,5.95,.7,.6,.6,.18,90},
+        {"Cylinder", "metal",-2.76,5.95,-.5,.6,.6,.18,90},
         {"Cylinder", "rubber",-2.72,5.95,-2.1,1.3,1.3,.28,90},
         {"Cylinder", "trim", -2.878,5.95,-2.1,.22,.22,.045,90},
-        -- Continuous body plates seat the dials and frame the leather panels.
-        {"Cube", "edge", 0,0,4.02,5.12,14.12,.28},
-        {"Cube", "edge", 0,0,-4,5.10,14.10,.36},
         -- Repeated narrow bands tie the lens controls to the body finish.
         {"Cylinder", "metal", 3.8,0,-.3,5.8,5.8,.30,90},
         {"Cylinder", "rubber",4.45,0,-.3,5.85,5.85,.60,90},
         {"Cylinder", "metal",-2.64,5.95,2.1,1.1,1.1,.15,90},
-        {"Cylinder", "metal",-2.64,5.95,.7,1,1,.15,90},
-        {"Cylinder", "metal",-2.64,5.95,-.5,1,1,.15,90},
+        {"Cylinder", "metal",-2.64,5.95,.7,1,1,.23,90},
+        {"Cylinder", "metal",-2.64,5.95,-.5,1,1,.23,90},
     }
 
     local function smooth(t) return t*t*t*(t*(t*6-15)+10) end
@@ -240,7 +232,7 @@ return function(ue, cameraPose, log, preparedFiles)
     function model.prepare(pawn)
         if prepared then return true end
         if not operator then
-            operator=dofile(directory..'operator_arm.lua')
+            operator,uploadMesh=dofile(directory..'operator_arm.lua')
             return false
         end
         if work then
@@ -313,6 +305,23 @@ return function(ue, cameraPose, log, preparedFiles)
                 'Cannot attach the camera to the player view')
             body.viewRoot=viewRoot
         end
+        local function shade(mesh, name, section)
+            local tint=body.materials[name]
+            if not ue.valid(tint) then
+                local flat=name=='glass' or name=='edge' or name=='diffuser' or name=='lamp' or name=='scaleRed' or name=='mint'
+                tint=ue.call(primitivePath.."CreateDynamicMaterialInstance",mesh,section,flat and material or textured,FName("None"))
+                assert(ue.valid(tint),"Cannot shade the camera body")
+                local mid='/Script/Engine.MaterialInstanceDynamic:'
+                ue.call(mid..'SetVectorParameterValue',tint,FName(flat and 'Color' or 'Albedo Tint'),colors[name])
+                if not flat then
+                    local map=name=='rubber' and 'Metal029' or name=='leather' and 'Leather037' or 'Metal012'
+                    ue.call(mid..'SetTextureParameterValue',tint,FName('Tex'),textures[map])
+                end
+                body.materials[name]=tint
+            else
+                ue.call(primitivePath.."SetMaterial",mesh,section,tint)
+            end
+        end
         local function addPart(part)
             local mesh = ue.call(actorPath.."AddComponentByClass", body.actor,
                 ue.object("/Script/Engine.StaticMeshComponent"), true, identity, false)
@@ -325,32 +334,50 @@ return function(ue, cameraPose, log, preparedFiles)
             ue.call(scenePath.."K2_SetRelativeLocationAndRotation", mesh,
                 {X=part[3],Y=part[4],Z=part[5]}, {Pitch=part[9] or 0,Yaw=0,Roll=0}, false, ue.discardHit(), true)
             ue.call(scenePath.."SetRelativeScale3D", mesh, {X=part[6]/100,Y=part[7]/100,Z=part[8]/100})
-            local tint = body.materials[part[2]]
-            if not ue.valid(tint) then
-                -- Thin painted edges use a smooth finish; mapping the full
-                -- worn-metal image into a subpixel band creates noisy seams.
-                local flat=part[2]=='glass' or part[2]=='edge' or part[2]=='diffuser'
-                tint = ue.call(primitivePath.."CreateDynamicMaterialInstance", mesh, 0, flat and material or textured, FName("None"))
-                assert(ue.valid(tint), "Cannot shade the camera body")
-                local mid='/Script/Engine.MaterialInstanceDynamic:'
-                ue.call(mid..'SetVectorParameterValue',tint,FName(flat and 'Color' or 'Albedo Tint'),colors[part[2]])
-                if not flat then
-                    local map=part[2]=='rubber' and 'Metal029' or part[2]=='leather' and 'Leather037' or 'Metal012'
-                    ue.call(mid..'SetTextureParameterValue',tint,FName('Tex'),textures[map])
-                end
-                body.materials[part[2]] = tint
-            else
-                ue.call(primitivePath.."SetMaterial", mesh, 0, tint)
-            end
+            shade(mesh,part[2],0)
             return mesh
         end
+        if not operator then operator,uploadMesh=dofile(directory..'operator_arm.lua') end
+        local proc='/Script/ProceduralMeshComponent.ProceduralMeshComponent'
+        local function mountShell(groups,finishes)
+            local casting=ue.call(actorPath.."AddComponentByClass",body.actor,ue.object(proc),true,identity,false)
+            assert(ue.valid(casting),"Camera casting unavailable")
+            configure(casting)
+            assert(ue.call(scenePath.."K2_AttachToComponent",casting,root,FName("None"),0,0,0,false),"Cannot attach camera casting")
+            for index,name in ipairs(finishes) do
+                local part=groups[name]
+                uploadMesh(ue,proc..':CreateMeshSection_LinearColor',casting,index-1,part.positions,
+                    part.triangles,part.normals,part.uv,{},{},{},{},{},false,false)
+                shade(casting,name,index-1)
+            end
+            return casting
+        end
+        local casting=mountShell(shell,{'metal','edge','leather','rubber','glass'})
+        body.casting=casting
         for _,part in ipairs(model.parts) do addPart(part) end
+        local function readyLight()
+            -- A small, shadowless light illuminates only the flash's rear panel.
+            local light=ue.call(actorPath..'AddComponentByClass',body.actor,
+                ue.object('/Script/Engine.PointLightComponent'),true,identity,false)
+            assert(ue.valid(light),'Cannot create flash ready light')
+            ue.call(scenePath..'SetMobility',light,2)
+            ue.call(scenePath..'K2_AttachToComponent',light,root,FName('None'),0,0,0,false)
+            ue.call(scenePath..'K2_SetRelativeLocationAndRotation',light,
+                {X=-1.72,Y=1.10,Z=6.68},{Pitch=0,Yaw=0,Roll=0},false,ue.discardHit(),true)
+            ue.call('/Script/Engine.LightComponentBase:SetCastShadows',light,false)
+            local path='/Script/Engine.LightComponent:'
+            ue.call('/Script/Engine.LocalLightComponent:SetAttenuationRadius',light,1.55)
+            ue.call(path..'SetLightColor',light,{R=1,G=.008,B=.002,A=1},false)
+            ue.call(path..'SetIntensity',light,.14)
+            return light
+        end
         function body.setFlash(enabled)
             if body.flashEnabled==enabled then return end
             body.flashEnabled=enabled
             if enabled and not body.flash then
-                body.flash={}
-                for i,part in ipairs(flashParts) do body.flash[i]=addPart(part) end
+                body.flash={mountShell(flashShell,{'metal','edge','rubber','diffuser','lamp','scaleRed','mint'})}
+                for i,part in ipairs(model.flashParts) do body.flash[i+1]=addPart(part) end
+                body.flash[#body.flash+1]=readyLight()
             elseif body.flash then
                 for _,mesh in ipairs(body.flash) do ue.call(scenePath.."SetVisibility",mesh,enabled,false) end
             end
@@ -379,7 +406,7 @@ return function(ue, cameraPose, log, preparedFiles)
                 log('Using the original arm for this camera session: '..tostring(err))
             end
             local ok,err=pcall(function()
-                operator=operator or dofile(directory..'operator_arm.lua')
+                if not operator then operator,uploadMesh=dofile(directory..'operator_arm.lua') end
                 operator(ue,active,h,body.armRoot,configure)
             end)
             if not ok then h.restoreMesh(err) end
@@ -596,7 +623,7 @@ return function(ue, cameraPose, log, preparedFiles)
             orientation(body,active,now,inspect)
             local grip=body.gripAt and math.min(1,math.max(0,(now-body.gripAt)/.30)) or 1
             local sway,eye,rotation=bob(active,body,now)
-            -- The body is absent throughout the settled optical view and capture.
+            -- The body is absent throughout the raised viewfinder and capture.
             local travel=math.max(0,p)*(1-inspect)
             local blocked=active.menuOpen or capturing or (active.studio~=nil and not body.inspecting)
             local leaving=body.inspecting or (body.move and body.move.to<1)

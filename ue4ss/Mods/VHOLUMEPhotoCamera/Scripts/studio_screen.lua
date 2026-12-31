@@ -144,7 +144,7 @@ return function(ue,cameraPose,log)
             assert(ue.call(scene.."K2_AttachToComponent",body.display,body.root,FName("None"),0,0,0,false),
                 "Cannot attach the camera's rear display")
             ue.call(scene.."K2_SetRelativeLocationAndRotation",body.display,
-                {X=panelOffset,Y=0,Z=-.3},{Pitch=0,Yaw=180,Roll=0},false,ue.discardHit(),true)
+                {X=panelOffset,Y=-.48,Z=-.3},{Pitch=0,Yaw=180,Roll=0},false,ue.discardHit(),true)
             body.panel=ue.call(actor..'AddComponentByClass',body.actor,ue.object('/Script/Engine.StaticMeshComponent'),true,identity,false)
             assert(ue.valid(body.panel),'Cannot create the physical LCD panel')
             configure(body.panel)

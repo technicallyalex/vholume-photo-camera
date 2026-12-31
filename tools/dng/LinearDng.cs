@@ -250,11 +250,45 @@ internal static class LinearDng
         double x=Math.Max(0,Math.Min(1,v));
         return (byte)Math.Round(255*(x<=.0031308 ? 12.92*x : 1.055*Math.Pow(x,1/2.4)-.055));
     }
+#if WINDOWS_PREVIEW
+    static byte[] PreviewJpeg(byte[] pixels, int width, int height)
+    {
+        using (var bitmap = new System.Drawing.Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+        using (var stream = new MemoryStream())
+        {
+            var rectangle = new System.Drawing.Rectangle(0, 0, width, height);
+            var buffer = bitmap.LockBits(rectangle, System.Drawing.Imaging.ImageLockMode.WriteOnly, bitmap.PixelFormat);
+            try
+            {
+                var row = new byte[width * 3];
+                for (int y = 0; y < height; y++)
+                {
+                    for (int x = 0; x < row.Length; x += 3)
+                    {
+                        int i = y * row.Length + x;
+                        row[x] = pixels[i + 2];
+                        row[x + 1] = pixels[i + 1];
+                        row[x + 2] = pixels[i];
+                    }
+                    System.Runtime.InteropServices.Marshal.Copy(row, 0, IntPtr.Add(buffer.Scan0, y * buffer.Stride), row.Length);
+                }
+            }
+            finally { bitmap.UnlockBits(buffer); }
+            bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Jpeg);
+            return stream.ToArray();
+        }
+    }
+#endif
     static void Convert(Exr image,string output,Dictionary<string,string> job)
     {
         int width=image.Width,height=image.Height;
-        int pw=Math.Max(1,(int)Math.Round(width*Math.Min(1,256.0/Math.Max(width,height))));
-        int ph=Math.Max(1,(int)Math.Round(height*Math.Min(1,256.0/Math.Max(width,height))));
+#if WINDOWS_PREVIEW
+        const double previewSize = 768;
+#else
+        const double previewSize = 256;
+#endif
+        int pw=Math.Max(1,(int)Math.Round(width*Math.Min(1,previewSize/Math.Max(width,height))));
+        int ph=Math.Max(1,(int)Math.Round(height*Math.Min(1,previewSize/Math.Max(width,height))));
         byte[] preview=new byte[pw*ph*3];float peak=1;
         image.Blocks((y,rows,rgb)=>
         {
@@ -283,7 +317,13 @@ internal static class LinearDng
             Long(273,offsets),Short(277,3),Long(278,16),Long(279,counts),Short(284,1),Short(317,1),Short(339,3,3,3),
             Short(50713,1,1),Rational(50714,false,0,0,0),Long(50717,1,1,1),Rational(50718,false,1,1),
             Long(50719,0,0),Long(50720,(uint)width,(uint)height),Long(50829,0,0,(uint)height,(uint)width)};
-        var root=new List<Tag>{Long(254,1),Long(256,(uint)pw),Long(257,(uint)ph),Short(258,8,8,8),Short(259,1),Short(262,2),
+        ushort compression=1, photometric=2;
+#if WINDOWS_PREVIEW
+        preview=PreviewJpeg(preview,pw,ph);
+        compression=7;
+        photometric=6;
+#endif
+        var root=new List<Tag>{Long(254,1),Long(256,(uint)pw),Long(257,(uint)ph),Short(258,8,8,8),Short(259,compression),Short(262,photometric),
             Short(274,1),Short(277,3),Long(278,(uint)ph),Long(279,(uint)preview.Length),Short(284,1),
             Text(270,"Scene-linear HDR render. Optics and exposure baked; film look and grain excluded."),Text(271,"VHOLUME"),Text(272,"Photo Camera"),
             Text(305,"VHOLUME Photo Camera 1.1.0"),Text(306,job["captured"]),
@@ -294,6 +334,7 @@ internal static class LinearDng
             Short(50778,21),Rational(50728,false,1,1,1),Rational(50730,true,exponent),Rational(50731,false,.01),
             Rational(50732,false,1),Rational(50734,false,1),Text(50936,"VHOLUME Linear HDR"),Text(50934,"VHOLUME Linear HDR"),
             new Tag(50940,11,4,Bytes(w=>{w.Write(0f);w.Write(0f);w.Write(1f);w.Write(1f);})),Long(51110,1)};
+        if(compression==7) root.Add(Short(530,2,2));
         Tag sub=Long(330,0),exifOffset=Long(34665,0),previewOffset=Long(273,0);
         root.Add(sub);root.Add(exifOffset);root.Add(previewOffset);
         uint rawAt=8+DirectorySize(root), exifAt=rawAt+DirectorySize(raw), previewAt=exifAt+DirectorySize(exif);

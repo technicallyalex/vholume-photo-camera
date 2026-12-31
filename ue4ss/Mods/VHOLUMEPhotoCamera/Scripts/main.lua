@@ -16,7 +16,7 @@ local scriptPath = assert(debug.getinfo(1, "S").source:match("^@(.+[\\/])"))
 local buildFinder, finderLayout, buildStudio, film, exposure
 local settings = { stock=1, frame=1, pose=1, reticle=1 }
 local reticles = { "Optical", "Square", "Circle", "None" }
-local cameraVersion = "1.1.4"
+local cameraVersion = "1.1.5"
 local studioCards = { "photos", "lens", "film", "frame", "exposure", "subjects", "about" }
 local lensCard, frameCard, exposureCard = 2, 4, 5
 local assetPath = scriptPath .. "../Assets/"
@@ -85,7 +85,7 @@ local preloadFiles={'Fonts/LCDGlyphs.png','Camera/Metal012.png','Camera/Metal029
 local warmSlots={1,0,2,3,4,5}
 local hudSlots={}
 for _,file in ipairs({"Controls/finder-lcd","Controls/finder-digits","Controls/finder-pointer",
-        "Studio/focus-near","Studio/focus-aligned","Studio/focus-far","Controls/reticle-optical"}) do
+        "Studio/focus-near","Studio/focus-aligned","Studio/focus-far","Controls/reticle-optical","Camera/eyepiece-shade"}) do
     local slot=#preloadFiles
     hudSlots[file]=slot
     preloadFiles[slot+1]=file..".png"
@@ -291,6 +291,10 @@ local function updateLabels(active, message)
         ui.setFormat(film.stocks[settings.stock][1],exposure.dofStrengths[exposure.dofBoost])
         updateFocusLabels(active)
     else
+        if ui.setReadout and active.exposure then
+            ui.setReadout(exposure.modes[exposure.mode][1],active.exposure,
+                exposure.speedText(active.exposure.speed))
+        end
         local format = active.rect.portrait and "PORTRAIT" or "LANDSCAPE"
         ui.summary:SetText(FText(string.format("%s  %d:%d   /   %s   /   %s",format,
             active.rect.columns,active.rect.rows,film.stocks[settings.stock][1],
@@ -423,15 +427,19 @@ local function removeOverlay(active)
     active.ui = nil
 end
 
-local function buildOverlay(active, rect)
-    local prep=active.preparedHud
-    local ready
-    if active.raised and prep and not prep.work and prep.ui and valid(prep.widget)
+local function matchingHud(active, prep, rect)
+    return prep and not prep.work and prep.ui and valid(prep.widget)
             and rect.width==prep.rect.width and rect.height==prep.rect.height
             and rect.dpi==prep.rect.dpi and rect.portrait==prep.rect.portrait
             and rect.columns==prep.rect.columns and rect.rows==prep.rect.rows
             and active.controller==prep.controller and settings.reticle==prep.reticle
-            and exposure.grid==prep.grid then
+            and exposure.grid==prep.grid
+end
+
+local function buildOverlay(active, rect)
+    local prep=active.preparedHud
+    local ready
+    if active.raised and matchingHud(active,prep,rect) then
         ready=prep.ui
         active.preparedHud=nil
     end
@@ -446,6 +454,8 @@ local function buildOverlay(active, rect)
         surface = assert(viewmodel.screenLayout(active,rect.columns<rect.rows), "Camera LCD is unavailable")
     end
     active.ui = ready or buildFinder(ue, active.pc, rect, active.raised, assetPath, binds, settings.reticle, active.controller, exposure.grid,surface)
+    active.ui.layout={rect=rect,controller=active.controller,reticle=settings.reticle,grid=exposure.grid,
+        ui=active.ui,widget=active.ui.widget}
 end
 
 local function bindOverlay(active, controlsOnly)
@@ -473,6 +483,26 @@ end
 local function rebuildOverlay(active, rect, controlsOnly)
     buildOverlay(active, rect)
     bindOverlay(active, controlsOnly)
+end
+
+local function switchOverlay(active,rect)
+    local ui=active.ui
+    if not active.raised and ui and active.carryUI and valid(active.carryUI.widget) then
+        local layout=ui.layout
+        if matchingHud(active,layout,rect) then
+            -- Keep the finder attached but hidden until the next lift. The LCD
+            -- is already bound to the camera and can be refreshed in place.
+            discardHud(active)
+            ui.visible(false)
+            ui.setAtEye(false)
+            active.preparedHud=layout
+            active.ui,active.carryUI=active.carryUI,nil
+            active.rect=rect
+            bindOverlay(active)
+            return
+        end
+    end
+    rebuildOverlay(active,rect)
 end
 
 local function solo(pc)
@@ -610,6 +640,7 @@ local function refreshStudio(active)
 end
 
 local function buildOptions(active, rect)
+    if active.keyPage then discardHud(active) end
     local focused
     if active.studio then
         if active.studioKeyPage == active.keyPage and active.studioExposurePage == active.exposurePage
@@ -662,7 +693,6 @@ local function closeStudio(active, restoreControls)
 end
 
 local function showStudio(active)
-    discardHud(active)
     optics.releaseCarry(active)
     if active.raised then
         -- Keep photo focus off the near LCD until the finder returns to the eye.
@@ -810,14 +840,30 @@ end
 
 -- Keep the partial actor under normal stow/map cleanup. No component or
 -- widget is cached on a timer, and only a finished camera becomes visible.
+local function prepareLens(active)
+    if not valid(active.camera) then
+        local location, rotation = cameraPose(active)
+        active.camera = active.pawn:GetWorld():SpawnActor(object("/Script/Engine.CameraActor"), location, rotation)
+        assert(valid(active.camera), "Cannot spawn the photo camera")
+        call("/Script/Engine.Actor:SetOwner", active.camera, active.pawn)
+        active.lens = component(active.camera, "CameraComponent")
+        assert(valid(active.lens), "Photo camera is missing its lens component")
+        call("/Script/Engine.CameraComponent:SetConstraintAspectRatio", active.lens, true)
+    end
+end
+
 local function advanceEquip(active)
     if active.assembling == "body" then
         if warmIndex then return end
-        if viewmodel.buildStep(active) then active.assembling = "screen" end
+        if viewmodel.buildStep(active) then active.assembling = "lens" end
+    elseif active.assembling == "lens" then
+        -- Allocate the photo camera on its own construction tick, before a
+        -- settings-to-finder switch has to move the eye and update the HUD.
+        prepareLens(active)
+        active.assembling = "screen"
     elseif active.assembling == "hud" then
         active.tickCameraBody(active,gameplay():GetRealTimeSeconds(active.pc),false)
         if active.openSettings then
-            discardHud(active)
             active.assembling=nil
         elseif advanceHud(active) then active.assembling=nil end
     elseif active.assembling == "screen" then
@@ -854,15 +900,7 @@ raiseOrLower=function()
         active.focusGoal = nil
     else
         optics.releaseCarry(active)
-        if not valid(active.camera) then
-            local location, rotation = cameraPose(active)
-            active.camera = active.pawn:GetWorld():SpawnActor(object("/Script/Engine.CameraActor"), location, rotation)
-            assert(valid(active.camera), "Cannot spawn the photo camera")
-            call("/Script/Engine.Actor:SetOwner", active.camera, active.pawn)
-            active.lens = component(active.camera, "CameraComponent")
-            assert(valid(active.lens), "Photo camera is missing its lens component")
-            call("/Script/Engine.CameraComponent:SetConstraintAspectRatio", active.lens, true)
-        end
+        prepareLens(active)
         if photos.preflight then photos.preflight() end
         active.raised = true
         active.liftingFinder=true
@@ -871,7 +909,7 @@ raiseOrLower=function()
         call("/Script/Engine.PlayerController:SetViewTargetWithBlend", active.pc, active.camera, .24, 1, 0, false)
         active.readyAt = gameplay():GetRealTimeSeconds(active.pc) + viewmodel.duration("raise")
     end
-    rebuildOverlay(active, gate(active.pc, active.portrait))
+    switchOverlay(active, gate(active.pc, active.portrait))
     if active.raised then cameraInput.enable(active.pc) end
     present(active, wasRaised and "lower" or "raise")
 end
@@ -1251,7 +1289,8 @@ local function toggleFlash()
     if not active or pending or not active.exposure then return end
     exposure.flash=not exposure.flash
     active.exposure.flash=exposure.flash
-    if active.raised and active.ui.setFlash then active.ui.setFlash(exposure.flash) end
+    if active.raised and active.ui.setFlash then active.ui.setFlash(exposure.flash)
+    elseif not active.studio then updateLabels(active) end
     local saved=binds.persist()
     if active.studio then
         refreshStudio(active)
@@ -1972,6 +2011,9 @@ local function tick()
             stow()
             return
         end
+        if state and state.studio and not state.raised and state.preparedHud and state.preparedHud.work then
+            advanceHud(state)
+        end
         if state and state.assembling then
             if toggle or menuOpen then stow(); return end
             if options then state.openSettings = not state.openSettings end
@@ -2099,7 +2141,10 @@ local function tick()
                 input.pressed = false
                 if state then justPressed(input, pc) end
             end
-            if state and state.assembling then
+            if state and state.studio and not state.raised and state.preparedHud and state.preparedHud.work then
+            advanceHud(state)
+        end
+        if state and state.assembling then
                 state.openSettings = state.openSettings or options
                 state.openFinder = cameraBindings[1].pressed or pad.pressed.lt
                 advanceEquip(state)

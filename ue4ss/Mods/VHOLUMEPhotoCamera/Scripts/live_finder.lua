@@ -1,5 +1,6 @@
--- The optical window has its own low-resolution view along the physical lens.
+-- The eyepiece has its own low-resolution view along the physical lens.
 -- The rear LCD remains available for the controls and Studio.
+local directory=assert(debug.getinfo(1,'S').source:match('^@(.+[\\/])'))
 return function(ue, configure)
     local finder = {}
     local actor = '/Script/Engine.Actor:'
@@ -81,6 +82,25 @@ return function(ue, configure)
         assert(ue.valid(feed.material),'Cannot create live viewfinder material')
         ue.call(material..'SetVectorParameterValue',feed.material,FName('TintColorAndOpacity'),{R=1,G=1,B=1,A=1})
         ue.call(material..'SetScalarParameterValue',feed.material,FName('OpacityFromTexture'),0)
+        -- A separate translucent layer shades the glass only. It is never
+        -- baked into the capture target or the full-screen finder.
+        if feed.translucent then
+            local shade=ue.call(actor..'AddComponentByClass',body.actor,
+                ue.object('/Script/Engine.StaticMeshComponent'),true,identity,false)
+            assert(ue.valid(shade),'Eyepiece shade unavailable')
+            configure(shade)
+            attach(body,shade,{X=-3.37,Y=0,Z=4.5},{Pitch=0,Yaw=90,Roll=90})
+            assert(ue.call('/Script/Engine.StaticMeshComponent:SetStaticMesh',shade,plane),'Eyepiece shade plane unavailable')
+            local tint=ue.call(primitive..'CreateDynamicMaterialInstance',shade,0,shader,FName('EyepieceShade'))
+            local texture=ue.finderTexture and ue.finderTexture(active.pc,'Camera/eyepiece-shade')
+                or ue.object('/Script/Engine.Default__KismetRenderingLibrary'):ImportFileAsTexture2D(
+                    active.pc,directory..'../Assets/Camera/eyepiece-shade.png')
+            assert(ue.valid(tint) and ue.valid(texture),'Eyepiece shade material unavailable')
+            ue.call(material..'SetTextureParameterValue',tint,FName('SlateUI'),texture)
+            ue.call(material..'SetScalarParameterValue',tint,FName('OpacityFromTexture'),1)
+            shade.TranslucencySortPriority=1
+            feed.shade,feed.shadeMaterial=shade,tint
+        end
         ue.call('/Script/Engine.SceneCaptureComponent:HideActorComponents',feed.capture,body.actor,true)
         ue.call('/Script/Engine.SceneCaptureComponent:HideActorComponents',feed.capture,active.pawn,true)
         return feed
@@ -92,6 +112,7 @@ return function(ue, configure)
         if not feed then return end
         if ue.valid(feed.capture) then feed.capture.TextureTarget = nil end
         if ue.valid(feed.panel) then ue.call(scene..'SetVisibility',feed.panel,false,false) end
+        if ue.valid(feed.shade) then ue.call(scene..'SetVisibility',feed.shade,false,false) end
     end
 
     function finder.tick(active, body, now)
@@ -115,7 +136,20 @@ return function(ue, configure)
             ue.call(scene..'K2_SetRelativeLocationAndRotation',feed.panel,
                 {X=-3.34,Y=0,Z=4.5},{Pitch=turn,Yaw=90,Roll=90},false,ue.discardHit(),true)
             ue.call(scene..'SetRelativeScale3D',feed.panel,{X=width,Y=width/aspect,Z=1})
+            if feed.shade then
+                ue.call(scene..'K2_SetRelativeLocationAndRotation',feed.shade,
+                    {X=-3.37,Y=0,Z=4.5},{Pitch=turn,Yaw=90,Roll=90},false,ue.discardHit(),true)
+                ue.call(scene..'SetRelativeScale3D',feed.shade,{X=width,Y=width/aspect,Z=1})
+            end
             feed.turn=turn
+        end
+        if feed.shade then
+            local opacity=math.max(0,1-zoom*3)
+            if opacity~=feed.shadeOpacity then
+                ue.call(material..'SetVectorParameterValue',feed.shadeMaterial,FName('TintColorAndOpacity'),
+                    {R=1,G=1,B=1,A=opacity})
+                feed.shadeOpacity=opacity
+            end
         end
         -- As the glass reaches the eye, sample from the actual viewpoint.
         -- Invert the model's zoom so parallax never follows the enlarged prop.

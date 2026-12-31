@@ -148,6 +148,11 @@ class NativeParity(unittest.TestCase):
         service.close()  # The game/launcher ends; the native child must finish rather than be killed.
         child=next(iter(service.children.values()))[0];self.assertEqual(child.wait(timeout=30),0)
         self.assertEqual(self.result.read_text(),'OK\n32\n19');service.poll()
+        preview = Dng(self.dest)
+        self.addCleanup(preview.close)
+        self.assertEqual(preview.values(preview.root[259]), (7,))
+        preview.f.seek(preview.values(preview.root[273])[0])
+        self.assertEqual(preview.f.read(2), b'\xff\xd8')
         self.assertFalse(service.children)
     def test_bad_job_reports_error_and_next_job_still_runs(self):
         winjob='C:/users/steamuser/AppData/Local/VHOLUME/Saved/'+self.job.name

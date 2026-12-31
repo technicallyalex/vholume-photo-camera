@@ -99,4 +99,105 @@ for i=1,120 do left=motion.tick(left,3+i/60,{X=1300,Y=0,Z=-850},0,false) end
 assert(left.phase==exitPhase and left.wallWeight<.001 and left.weight==0)
 left=motion.tick(left,5.06,{X=1300,Y=0,Z=0},0,true)
 assert(left.impact>.3,'missing landing compression')
+-- Compare the upper and lower limits independently. A vertical offset
+-- alone would move both together without changing the length of the swing.
+local function measure(speed,side,start)
+    local v={X=speed,Y=0,Z=0}
+    local state=motion.tick(nil,start,v,0,not side,side)
+    local low,high,span,hand={},{},{},{}
+    for i=1,45*240 do
+        state=motion.tick(state,start+i/240,v,0,not side,side)
+        local cycle=math.floor(state.cycles)
+        if cycle>=40 then break end
+        if cycle>=8 and cycle<40 then
+            local pose=state.pose
+            low[cycle]=math.min(low[cycle] or math.huge,pose.Z)
+            high[cycle]=math.max(high[cycle] or -math.huge,pose.Z)
+            span[cycle]=high[cycle]-low[cycle]
+            if state.phase>.25 and not hand[cycle] then hand[cycle]=pose.Y end
+        end
+    end
+    local function range(values)
+        local min,max=math.huge,-math.huge
+        for i=8,39 do
+            min=math.min(min,values[i])
+            max=math.max(max,values[i])
+        end
+        return max-min
+    end
+    local bottom,top,depth,sideways=range(low),range(high),range(span),range(hand)
+    assert(bottom>.04 and top>.04 and depth>.06 and sideways>.03)
+    assert(bottom<.6 and top<.6 and depth<.8 and sideways<.45)
+    print(string.format('PASS: %d speed, wall %d, 32 strides. Low/high/depth/lateral ranges %.3f %.3f %.3f %.3f cm',
+        speed,side or 0,bottom,top,depth,sideways))
+end
+for _,speed in ipairs({300,700,1500}) do
+    measure(speed,nil,0)
+    measure(speed,-1,0)
+    measure(speed,1,0)
+end
+local function steady(fps,start)
+    local s
+    for i=0,6*fps do s=motion.tick(s,start+i/fps,{X=1200,Y=0,Z=0},0,true) end
+    return s
+end
+local base=steady(60,0)
+for _,fps in ipairs({5,15,30,144}) do
+    local match=steady(fps,0)
+    for key,value in pairs(base.pose) do assert(math.abs(match.pose[key]-value)<.001) end
+    assert(math.abs(match.swing-base.swing)<.001)
+end
+assert(math.abs(steady(60,1.4).pose.Z-base.pose.Z)>.001,'new equip repeats the same pattern')
+
+local function direction(v,yaw,ground,wall,slide)
+    local s
+    for i=0,180 do s=motion.tick(s,i/60,v,yaw,ground,wall,slide) end
+    return s.pose.Yaw
+end
+local forward={X=1200,Y=0,Z=0}
+local rightward={X=1200,Y=600,Z=0}
+local leftward={X=1200,Y=-600,Z=0}
+for _,ground in ipairs({true,false}) do
+    local center=direction({X=math.sqrt(1200^2+600^2),Y=0,Z=0},0,ground)
+    local rightTurn=direction(rightward,0,ground)
+    local leftTurn=direction(leftward,0,ground)
+    assert(rightTurn>center+1 and leftTurn<center-1)
+    assert(math.abs(rightTurn+leftTurn-2*center)<.001)
+    assert(math.abs(direction({X=-600,Y=1200,Z=0},90,ground)-rightTurn)<.001)
+end
+local rightWall=direction(forward,0,false,1)
+local leftWall=direction(forward,0,false,-1)
+assert(rightWall>leftWall+5)
+assert(direction(rightward,0,true,nil,true)>direction(leftward,0,true,nil,true)+3)
+print('PASS: directional carry in camera space, mirrored wall yaw, airborne travel and sliding turns.')
+
+local function slideProfile(fps)
+    local s=run(1500,fps)
+    local phase=s.phase
+    local low,high=math.huge,-math.huge
+    for i=1,6*fps do
+        local old=s.pose
+        s=motion.tick(s,5+i/fps,{X=1500,Y=0,Z=0},0,true,nil,true)
+        assert(s.phase==phase and s.hz==0,'footfalls continued during slide')
+        assert(math.abs(s.pose.Roll-old.Roll)<150/fps+.25,'slide entry snapped')
+        if i>2*fps then
+            low=math.min(low,s.pose.Z)
+            high=math.max(high,s.pose.Z)
+        end
+    end
+    assert(high-low<.14 and math.abs(s.swing)<.001)
+    local glide=s.pose.Z
+    for i=1,2*fps do
+        local old=s.pose
+        s=motion.tick(s,11+i/fps,{X=1500,Y=0,Z=0},0,true)
+        assert(math.abs(s.pose.Roll-old.Roll)<150/fps+.25,'slide exit snapped')
+    end
+    assert(s.hz>0 and s.weight>.99 and s.slideWeight<.001)
+    return glide,high-low
+end
+local glide,range=slideProfile(60)
+for _,fps in ipairs({5,15,30,144}) do assert(math.abs(slideProfile(fps)-glide)<.001) end
+print(string.format('PASS: slide stride paused, smooth entry and exit, steady vertical range %.3f cm.',range))
 print('PASS: distance-paced varied gait, right-down bank, mirrored wall stride, airborne release and landing.')
+
+

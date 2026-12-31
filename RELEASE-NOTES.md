@@ -1,25 +1,18 @@
-# VHOLUME Photo Camera v1.1.4
+# VHOLUME Photo Camera v1.1.5
 
-Light up close-up shots with a hotshoe flash and review photos on the back of your camera.
+You can now review DNG photos on the camera without saving a separate PNG.
 
-## Flash and playback
+## Playback
 
-- Press **H** to toggle the flash. A **FLASH** indicator appears in the viewfinder.
-- Open **Camera Settings → Photos → Playback** to browse your photo folder, starting with the most recent shot. Use the left arrow for newer photos and the right arrow for older ones.
-- Photo previews load in the background to reduce pauses between shots.
+- New DNG photos include a JPEG preview. Playback uses the embedded thumbnail for older shots when available.
+- When you save the same shot in several formats, Playback shows it once and prefers the PNG.
 
-## Camera handling
+## Camera and handling
 
-- The camera now leans into turns and wall runs and stays steadier during slides.
-- Added subtle grip adjustments and more variation between strides.
-- Reduced camera clipping against the player’s legs and sudden shifts near walls.
-- Improved motion blur in long exposures.
+- Updated the camera body, flash, glove and sleeve. The flash now has a glowing red indicator.
+- Added exposure details to the rear screen and moved it clear of the camera buttons.
+- Smoothed transitions between carrying the camera, opening Camera Settings and raising the viewfinder.
 
-## Sound
+## Installation
 
-- Added distinct sounds for camera controls, menu buttons and tab changes. Repeated clicks and dial turns now vary slightly in pitch.
-
-## Camera Settings
-
-- Added an **About** tab with the mod version and credits.
-- Fixed overlapping text in Keybinds and kept the controls in place across tabs.
+Close VHOLUME before updating. Run **VHOLUME-Installer.exe** on Windows. For experimental Steam Proton support, extract **VHOLUME-Linux-Proton.zip**, run `python3 install-linux.py` and follow the Steam launch instructions.

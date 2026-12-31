@@ -9,11 +9,19 @@ return function(ue,ui,draw,binds,controller,portrait)
     local inner=w-64
     ui.portraitLCD=portrait
     draw.block(0,0,w,h,{R=.012,G=.022,B=.016,A=1})
-    draw.block(32,34,inner,2,quiet)
+    draw.block(32,34,inner,4,quiet)
     text(w-142,48,110,36,22,'READY',amber)
-    ui.lens=text(34,94,inner,100,78,'')
-    ui.summary=text(36,203,inner-4,94,24,'',quiet)
+    ui.lens=text(34,46,inner-136,46,34,'')
+    local meter=text(34,99,inner,74,portrait and 40 or 60,'')
+    local details=text(36,174,inner-4,44,29,'',amber)
+    function ui.setReadout(mode,values,speed)
+        meter:SetText(FText(string.format('f/%g     %s',values.aperture,speed)))
+        details:SetText(FText(string.format('%s     %sISO %d%s',mode,
+            values.isoAuto and 'AUTO ' or '',values.iso,values.flash and '     FLASH' or '')))
+    end
+    ui.summary=text(36,222,inner-4,76,24,'',quiet)
     ui.summary:SetAutoWrapText(true)
+    draw.block(32,287,inner,4,quiet)
     local carry=draw.add('CanvasPanel',32,300,inner,h-400)
     local function key(id,pad) return controller and pad or binds.label(id) end
     local function shortcut(i,value)
@@ -38,6 +46,6 @@ return function(ue,ui,draw,binds,controller,portrait)
         if value then pose:SetText(FText('SUBJECT  /  '..value)) end
     end
     ui.setPlacement(false)
-    draw.block(32,h-86,inner,2,quiet)
+    draw.block(32,h-86,inner,4,quiet)
     return h-76
 end

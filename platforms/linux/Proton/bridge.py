@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 import threading
@@ -156,7 +157,7 @@ class FolderService:
             files = []
             if path.is_dir():
                 for item in path.iterdir():
-                    if item.is_symlink() or not item.is_file() or item.suffix.lower() not in ('.png','.jpg','.jpeg','.exr'):
+                    if item.is_symlink() or not item.is_file() or item.suffix.lower() not in ('.png','.jpg','.jpeg','.exr','.dng'):
                         continue
                     if '.part.' in item.name.lower() or any(c in item.name for c in '\r\n:'):
                         continue
@@ -165,32 +166,51 @@ class FolderService:
                         files.append((stat.st_mtime_ns,item.name))
             names = {name.lower() for _,name in files}
             return 'OK\n' + '\n'.join(name for _,name in sorted(files,reverse=True)
-                if not (name.lower().endswith('.exr') and name[:-4].lower()+'.png' in names))
+                if not (name.lower().endswith(('.exr', '.dng')) and name[:-4].lower()+'.png' in names)
+                and not (name.lower().endswith('.exr') and name[:-4].lower()+'.dng' in names))
         if action == 'Preview':
-            if path.is_symlink() or not path.is_file() or path.suffix.lower() not in ('.png','.jpg','.jpeg','.exr'):
+            if path.is_symlink() or not path.is_file() or path.suffix.lower() not in ('.png','.jpg','.jpeg','.exr','.dng'):
                 return 'ERROR'
-            try:
-                from PIL import Image
-            except ImportError:
-                return 'OK\n' + value
+            is_dng = path.suffix.lower() == '.dng'
+            if not is_dng:
+                try:
+                    from PIL import Image
+                except ImportError:
+                    return 'OK\n' + value
             if path.suffix.lower()=='.exr':
                 return 'OK\n' + value
             stat = path.stat()
             key = hashlib.sha256(f'{path}|{stat.st_size}|{stat.st_mtime_ns}'.encode()).hexdigest()
             target = self.ipc / ('preview-'+key+'.jpg')
+            if is_dng:
+                target = prefix / 'drive_c/users/steamuser/AppData/Local/VHOLUME/Saved/VHOLUMEPhotoCamera.previews' / target.name
+                target.parent.mkdir(parents=True, exist_ok=True)
             # The IPC directory can sit outside the prefix. Keep playback usable
             # on installations without a drive mapping for the game directory.
             try:
                 preview_path = windows_path(target, prefix).rstrip('/')
             except ValueError:
-                return 'OK\n' + value
+                return 'ERROR' if is_dng else 'OK\n' + value
             if not target.is_file():
-                with Image.open(path) as image:
-                    image.thumbnail((768,768))
-                    temporary = target.with_suffix('.tmp')
-                    image.convert('RGB').save(temporary,format='JPEG',quality=90)
+                temporary = target.with_suffix('.tmp')
+                try:
+                    if is_dng:
+                        import importlib.util
+                        spec = importlib.util.spec_from_file_location('dng_preview', Path(__file__).with_name('dng_preview.py'))
+                        preview = importlib.util.module_from_spec(spec)
+                        spec.loader.exec_module(preview)
+                        try:
+                            temporary.write_bytes(preview.read_preview(path))
+                        except (ValueError, OSError, struct.error):
+                            return 'ERROR'
+                    else:
+                        with Image.open(path) as image:
+                            image.thumbnail((768,768))
+                            image.convert('RGB').save(temporary,format='JPEG',quality=90)
                     temporary.replace(target)
-                cache = sorted(self.ipc.glob('preview-*.jpg'),key=lambda p:p.stat().st_mtime_ns,reverse=True)
+                finally:
+                    temporary.unlink(missing_ok=True)
+                cache = sorted(target.parent.glob('preview-*.jpg'),key=lambda p:p.stat().st_mtime_ns,reverse=True)
                 for stale in cache[512:]:
                     if re.fullmatch(r'preview-[a-f0-9]{64}\.jpg',stale.name):
                         stale.unlink(missing_ok=True)
